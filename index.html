@@ -3989,138 +3989,171 @@ jobs:
     return updatedYaml;
   };
 })();
-</script><script id="apkDownloaderScript">/* === STAVITEL_APK_DOWNLOADER_V2 === */
-(function installApkDownloaderV2() {
+</script><script id="apkDownloaderScript">/* === STAVITEL_APK_DOWNLOADER_V3 === */
+(function installApkDownloaderV3() {
   const LT = String.fromCharCode(60);
+  const GT = String.fromCharCode(62);
+  const SQ = String.fromCharCode(39);
+  const NL = String.fromCharCode(10);
 
   document.getElementById("btnDownloadLatestApkTop")?.remove();
   document.getElementById("btnDownloadLatestApkBottom")?.remove();
 
+  let styleEl = document.getElementById("aabDownloaderStyle");
+  if (!styleEl) {
+    styleEl = document.createElement("style");
+    styleEl.id = "aabDownloaderStyle";
+    document.head.appendChild(styleEl);
+  }
+  styleEl.textContent = [
+    "html body div.tools-buttons " + GT + " #btnDownloadLatestAabLeft { flex: 1 1 100% !important; grid-column: 1 / -1 !important; width: 100% !important; min-height: 44px !important; box-sizing: border-box !important; }"
+  ].join(NL);
+
   function getApkBridgeWorkflowYaml() {
     return [
-      'name: APK Bridge Extractor',
-      'on:',
-      '  workflow_dispatch:',
-      '    inputs:',
-      '      target_repo:',
-      '        description: "Target repository"',
-      '        required: true',
-      '        type: string',
-      '      artifact_id:',
-      '        description: "Artifact ID"',
-      '        required: true',
-      '        type: string',
-      '',
-      'jobs:',
-      '  extract-apk:',
-      '    runs-on: ubuntu-latest',
-      '    steps:',
-      '      - name: Extract APK from Artifact',
-      '        env:',
-      '          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}',
-      '          OWNER: ${{ github.repository_owner }}',
-      '          TARGET_REPO: ${{ inputs.target_repo }}',
-      '          ARTIFACT_ID: ${{ inputs.artifact_id }}',
-      '        run: |',
-      '          python3 - ' + LT + LT + ' \'PYEOF\'',
-      '          import os, sys, json, base64, zipfile, io, urllib.request, urllib.parse',
-      '',
-      '          token = os.environ["VAULT_TOKEN"].strip()',
-      '          owner = os.environ["OWNER"].strip()',
-      '          repo = os.environ["TARGET_REPO"].strip()',
-      '          art_id = os.environ["ARTIFACT_ID"].strip()',
-      '',
-      '          def api_req(url, method="GET", data=None, content_type="application/json"):',
-      '              hdrs = {',
-      '                  "Authorization": f"Bearer {token}",',
-      '                  "Accept": "application/vnd.github+json",',
-      '                  "User-Agent": "Stavitel-APK-Bridge"',
-      '              }',
-      '              if data is not None:',
-      '                  hdrs["Content-Type": content_type]',
-      '                  hdrs["Content-Type"] = content_type',
-      '              req = urllib.request.Request(url, data=data, headers=hdrs, method=method)',
-      '              with urllib.request.urlopen(req, timeout=120) as resp:',
-      '                  raw = resp.read()',
-      '                  return json.loads(raw.decode("utf-8")) if raw else {}',
-      '',
-      '          repo_info = api_req(f"https://api.github.com/repos/{owner}/{repo}")',
-      '          is_private = bool(repo_info.get("private", False))',
-      '          default_branch = repo_info.get("default_branch", "main")',
-      '',
-      '          class NoAuthRedirectHandler(urllib.request.HTTPRedirectHandler):',
-      '              def redirect_request(self, req, fp, code, msg, headers, newurl):',
-      '                  newheaders = {k: v for k, v in req.headers.items() if k.lower() not in ("content-length", "content-type", "authorization")}',
-      '                  return urllib.request.Request(newurl, headers=newheaders, origin_req_host=req.origin_req_host, unverifiable=True)',
-      '',
-      '          opener = urllib.request.build_opener(NoAuthRedirectHandler())',
-      '          zip_req = urllib.request.Request(',
-      '              f"https://api.github.com/repos/{owner}/{repo}/actions/artifacts/{art_id}/zip",',
-      '              headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "User-Agent": "Stavitel-APK-Bridge"}',
-      '          )',
-      '          with opener.open(zip_req, timeout=180) as zresp:',
-      '              zip_bytes = zresp.read()',
-      '',
-      '          apk_name = None',
-      '          apk_bytes = None',
-      '          with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:',
-      '              for info in zf.infolist():',
-      '                  if info.filename.lower().endswith(".apk") and not info.is_dir():',
-      '                      apk_name = os.path.basename(info.filename)',
-      '                      apk_bytes = zf.read(info.filename)',
-      '                      break',
-      '',
-      '          if not apk_bytes or not apk_name:',
-      '              print("No APK found in artifact")',
-      '              sys.exit(1)',
-      '',
-      '          blob_sha = ""',
-      '          if is_private:',
-      '              b64_data = base64.b64encode(apk_bytes).decode("ascii")',
-      '              blob_res = api_req(',
-      '                  f"https://api.github.com/repos/{owner}/ios-keys/git/blobs",',
-      '                  method="POST",',
-      '                  data=json.dumps({"content": b64_data, "encoding": "base64"}).encode("utf-8")',
-      '              )',
-      '              blob_sha = blob_res.get("sha", "")',
-      '',
-      '          tag_name = "apk-latest"',
-      '          body_meta = json.dumps({"artifact_id": str(art_id), "apk_name": apk_name, "blob_sha": blob_sha})',
-      '          rel = None',
-      '          try:',
-      '              rel = api_req(f"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag_name}")',
-      '          except Exception:',
-      '              rel = None',
-      '',
-      '          if rel and rel.get("id"):',
-      '              rel_id = rel["id"]',
-      '              for asset in rel.get("assets", []):',
-      '                  aid = asset["id"]',
-      '                  api_req(f"https://api.github.com/repos/{owner}/{repo}/releases/assets/{aid}", method="DELETE")',
-      '              rel = api_req(',
-      '                  f"https://api.github.com/repos/{owner}/{repo}/releases/{rel_id}",',
-      '                  method="PATCH",',
-      '                  data=json.dumps({"body": body_meta, "prerelease": True, "name": f"Poslední APK ({apk_name})"}).encode("utf-8")',
-      '              )',
-      '          else:',
-      '              rel = api_req(',
-      '                  f"https://api.github.com/repos/{owner}/{repo}/releases",',
-      '                  method="POST",',
-      '                  data=json.dumps({',
-      '                      "tag_name": tag_name,',
-      '                      "target_commitish": default_branch,',
-      '                      "name": f"Poslední APK ({apk_name})",',
-      '                      "body": body_meta,',
-      '                      "prerelease": True',
-      '                  }).encode("utf-8")',
-      '              )',
-      '',
-      '          rel_id = rel["id"]',
-      '          upload_url = f"https://uploads.github.com/repos/{owner}/{repo}/releases/{rel_id}/assets?name={urllib.parse.quote(apk_name)}"',
-      '          up_res = api_req(upload_url, method="POST", data=apk_bytes, content_type="application/vnd.android.package-archive")',
-      '          print("UPLOADED:", up_res.get("browser_download_url", ""))',
-      '          PYEOF'
-    ].join('\n') + '\n';
+      "name: APK & AAB Bridge Extractor",
+      "on:",
+      "  workflow_dispatch:",
+      "    inputs:",
+      "      target_repo:",
+      "        description: \"Target repository\"",
+      "        required: true",
+      "        type: string",
+      "      artifact_id:",
+      "        description: \"Artifact ID\"",
+      "        required: true",
+      "        type: string",
+      "      file_ext:",
+      "        description: \"Package extension (apk or aab)\"",
+      "        required: false",
+      "        default: \"apk\"",
+      "        type: string",
+      "",
+      "jobs:",
+      "  extract-apk:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - name: Extract Package from Artifact",
+      "        env:",
+      "          VAULT_TOKEN: ${{ secrets.VAULT_TOKEN }}",
+      "          OWNER: ${{ github.repository_owner }}",
+      "          TARGET_REPO: ${{ inputs.target_repo }}",
+      "          ARTIFACT_ID: ${{ inputs.artifact_id }}",
+      "          FILE_EXT: ${{ inputs.file_ext }}",
+      "        run: |",
+      "          python3 - " + LT + LT + " " + SQ + "PYEOF" + SQ,
+      "          import os, sys, json, base64, zipfile, io, urllib.request, urllib.parse",
+      "",
+      "          token = os.environ[\"VAULT_TOKEN\"].strip()",
+      "          owner = os.environ[\"OWNER\"].strip()",
+      "          repo = os.environ[\"TARGET_REPO\"].strip()",
+      "          art_id = os.environ[\"ARTIFACT_ID\"].strip()",
+      "          raw_ext = (os.environ.get(\"FILE_EXT\") or \"apk\").strip().lower().lstrip(\".\")",
+      "          ext = \"aab\" if raw_ext == \"aab\" else \"apk\"",
+      "          dot_ext = f\".{ext}\"",
+      "          ext_upper = ext.upper()",
+      "",
+      "          def api_req(url, method=\"GET\", data=None, content_type=\"application/json\"):",
+      "              hdrs = {",
+      "                  \"Authorization\": f\"Bearer {token}\",",
+      "                  \"Accept\": \"application/vnd.github+json\",",
+      "                  \"User-Agent\": \"Stavitel-APK-Bridge\"",
+      "              }",
+      "              if data is not None:",
+      "                  hdrs[\"Content-Type\"] = content_type",
+      "              req = urllib.request.Request(url, data=data, headers=hdrs, method=method)",
+      "              with urllib.request.urlopen(req, timeout=120) as resp:",
+      "                  raw = resp.read()",
+      "                  return json.loads(raw.decode(\"utf-8\")) if raw else {}",
+      "",
+      "          repo_info = api_req(f\"https://api.github.com/repos/{owner}/{repo}\")",
+      "          is_private = bool(repo_info.get(\"private\", False))",
+      "          default_branch = repo_info.get(\"default_branch\", \"main\")",
+      "",
+      "          class NoAuthRedirectHandler(urllib.request.HTTPRedirectHandler):",
+      "              def redirect_request(self, req, fp, code, msg, headers, newurl):",
+      "                  newheaders = {k: v for k, v in req.headers.items() if k.lower() not in (\"content-length\", \"content-type\", \"authorization\")}",
+      "                  return urllib.request.Request(newurl, headers=newheaders, origin_req_host=req.origin_req_host, unverifiable=True)",
+      "",
+      "          opener = urllib.request.build_opener(NoAuthRedirectHandler())",
+      "          zip_req = urllib.request.Request(",
+      "              f\"https://api.github.com/repos/{owner}/{repo}/actions/artifacts/{art_id}/zip\",",
+      "              headers={\"Authorization\": f\"Bearer {token}\", \"Accept\": \"application/vnd.github+json\", \"User-Agent\": \"Stavitel-APK-Bridge\"}",
+      "          )",
+      "          with opener.open(zip_req, timeout=180) as zresp:",
+      "              zip_bytes = zresp.read()",
+      "",
+      "          pkg_name = None",
+      "          pkg_bytes = None",
+      "          with zipfile.ZipFile(io.BytesIO(zip_bytes), \"r\") as zf:",
+      "              for info in zf.infolist():",
+      "                  if info.filename.lower().endswith(dot_ext) and not info.is_dir():",
+      "                      pkg_name = os.path.basename(info.filename)",
+      "                      pkg_bytes = zf.read(info.filename)",
+      "                      break",
+      "",
+      "          if not pkg_bytes or not pkg_name:",
+      "              print(f\"No {ext_upper} found in artifact\")",
+      "              sys.exit(1)",
+      "",
+      "          blob_sha = \"\"",
+      "          if is_private:",
+      "              try:",
+      "                  b64_data = base64.b64encode(pkg_bytes).decode(\"ascii\")",
+      "                  blob_res = api_req(",
+      "                      f\"https://api.github.com/repos/{owner}/ios-keys/git/blobs\",",
+      "                      method=\"POST\",",
+      "                      data=json.dumps({\"content\": b64_data, \"encoding\": \"base64\"}).encode(\"utf-8\")",
+      "                  )",
+      "                  blob_sha = blob_res.get(\"sha\", \"\")",
+      "              except Exception as b_err:",
+      "                  print(\"Blob storage warning:\", b_err)",
+      "",
+      "          tag_name = \"aab-latest\" if ext == \"aab\" else \"apk-latest\"",
+      "          meta_dict = {\"artifact_id\": str(art_id), \"file_name\": pkg_name, \"blob_sha\": blob_sha}",
+      "          if ext == \"aab\":",
+      "              meta_dict[\"aab_name\"] = pkg_name",
+      "          else:",
+      "              meta_dict[\"apk_name\"] = pkg_name",
+      "          body_meta = json.dumps(meta_dict)",
+      "",
+      "          rel = None",
+      "          try:",
+      "              rel = api_req(f\"https://api.github.com/repos/{owner}/{repo}/releases/tags/{tag_name}\")",
+      "          except Exception:",
+      "              rel = None",
+      "",
+      "          rel_title = f\"Poslední {ext_upper} ({pkg_name})\"",
+      "          if rel and rel.get(\"id\"):",
+      "              rel_id = rel[\"id\"]",
+      "              for asset in rel.get(\"assets\", []):",
+      "                  aid = asset[\"id\"]",
+      "                  api_req(f\"https://api.github.com/repos/{owner}/{repo}/releases/assets/{aid}\", method=\"DELETE\")",
+      "              rel = api_req(",
+      "                  f\"https://api.github.com/repos/{owner}/{repo}/releases/{rel_id}\",",
+      "                  method=\"PATCH\",",
+      "                  data=json.dumps({\"body\": body_meta, \"prerelease\": True, \"name\": rel_title}).encode(\"utf-8\")",
+      "              )",
+      "          else:",
+      "              rel = api_req(",
+      "                  f\"https://api.github.com/repos/{owner}/{repo}/releases\",",
+      "                  method=\"POST\",",
+      "                  data=json.dumps({",
+      "                      \"tag_name\": tag_name,",
+      "                      \"target_commitish\": default_branch,",
+      "                      \"name\": rel_title,",
+      "                      \"body\": body_meta,",
+      "                      \"prerelease\": True",
+      "                  }).encode(\"utf-8\")",
+      "              )",
+      "",
+      "          rel_id = rel[\"id\"]",
+      "          mime = \"application/octet-stream\" if ext == \"aab\" else \"application/vnd.android.package-archive\"",
+      "          upload_url = f\"https://uploads.github.com/repos/{owner}/{repo}/releases/{rel_id}/assets?name={urllib.parse.quote(pkg_name)}\"",
+      "          up_res = api_req(upload_url, method=\"POST\", data=pkg_bytes, content_type=mime)",
+      "          print(\"UPLOADED:\", up_res.get(\"browser_download_url\", \"\"))",
+      "          PYEOF"
+    ].join(NL) + NL;
   }
 
   window.__getApkBridgeWorkflowYaml = getApkBridgeWorkflowYaml;
@@ -4150,8 +4183,14 @@ jobs:
     const leftBtn = document.getElementById("btnDownloadLatestApkLeft");
     if (leftBtn && !leftBtn.disabled) {
       leftBtn.textContent = repo
-        ? `📲 Stáhnout poslední .APK (${repo})`
+        ? "📲 Stáhnout poslední .APK (" + repo + ")"
         : "📲 Stáhnout poslední .APK";
+    }
+    const aabBtn = document.getElementById("btnDownloadLatestAabLeft");
+    if (aabBtn && !aabBtn.disabled) {
+      aabBtn.textContent = repo
+        ? "📦 Stáhnout poslední .AAB (" + repo + ")"
+        : "📦 Stáhnout poslední .AAB";
     }
   }
 
@@ -4164,7 +4203,7 @@ jobs:
     Array.from(sel.options).forEach(opt => {
       const v = String(opt.value || "").trim();
       const t = String(opt.textContent || "").trim();
-      if (/^(stavitelaplikaci|ios-keys)$/i.test(v) || /\b(StavitelAplikaci|ios-keys)\b/i.test(t)) {
+      if (/^(stavitelaplikaci|ios-keys)$/i.test(v) || /(^|[^a-z0-9])(StavitelAplikaci|ios-keys)([^a-z0-9]|$)/i.test(t)) {
         opt.remove();
       }
     });
@@ -4182,7 +4221,8 @@ jobs:
     updateApkButtonLabels();
   }
 
-  async function extractApkFromZipBuffer(arrayBuffer) {
+  async function extractPackageFromZipBuffer(arrayBuffer, ext) {
+    const dotExt = "." + String(ext || "apk").toLowerCase().replace(/^\.+/, "");
     const view = new DataView(arrayBuffer);
     let eocdPos = -1;
     const minPos = Math.max(0, view.byteLength - 65557);
@@ -4207,7 +4247,7 @@ jobs:
       const localOffset = view.getUint32(ptr + 42, true);
       const fileName = dec.decode(new Uint8Array(arrayBuffer, ptr + 46, nameLen));
 
-      if (fileName.toLowerCase().endsWith(".apk")) {
+      if (fileName.toLowerCase().endsWith(dotExt) && !fileName.endsWith("/")) {
         const lfNameLen = view.getUint16(localOffset + 26, true);
         const lfExtraLen = view.getUint16(localOffset + 28, true);
         const dataStart = localOffset + 30 + lfNameLen + lfExtraLen;
@@ -4225,11 +4265,11 @@ jobs:
       }
       ptr += 46 + nameLen + extraLen + commentLen;
     }
-    throw new Error("V artefaktu nebyl nalezen žádný soubor .apk.");
+    throw new Error("V artefaktu nebyl nalezen žádný soubor " + dotExt + ".");
   }
 
-  function triggerBytesDownload(bytes, fileName) {
-    const blob = new Blob([bytes], { type: "application/vnd.android.package-archive" });
+  function triggerBytesDownload(bytes, fileName, mimeType) {
+    const blob = new Blob([bytes], { type: mimeType || "application/vnd.android.package-archive" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -4256,45 +4296,61 @@ jobs:
       lb.style.display = "block";
       const row = document.createElement("div");
       row.style.marginTop = "4px";
-      row.innerHTML = `👉 Přímý odkaz ke stažení: <a href="${url}" style="color:#38bdf8;font-weight:700;text-decoration:underline;">${fileName}</a>`;
+      const link = document.createElement("a");
+      link.href = url;
+      link.style.cssText = "color:#38bdf8;font-weight:700;text-decoration:underline;";
+      link.textContent = fileName;
+      row.appendChild(document.createTextNode("👉 Přímý odkaz ke stažení: "));
+      row.appendChild(link);
       lb.appendChild(row);
       lb.scrollTop = lb.scrollHeight;
     }
   }
 
-  async function downloadFromReleaseMeta(owner, token, isPrivate, relData) {
+  async function downloadFromReleaseMeta(owner, token, isPrivate, relData, ext) {
+    const isAab = ext === "aab";
+    const dotExt = isAab ? ".aab" : ".apk";
+    const mimeType = isAab ? "application/octet-stream" : "application/vnd.android.package-archive";
     const assets = relData.assets || [];
-    const apkAsset = assets.find(a => (a.name || "").toLowerCase().endsWith(".apk"));
-    if (!apkAsset) return false;
+    const pkgAsset = assets.find(a => (a.name || "").toLowerCase().endsWith(dotExt));
+    if (!pkgAsset) return false;
 
     let meta = {};
     try { meta = JSON.parse(relData.body || "{}"); } catch (e) {}
 
-    if (!isPrivate && apkAsset.browser_download_url) {
-      triggerUrlDownload(apkAsset.browser_download_url, apkAsset.name);
-      return apkAsset.name;
+    if (!isPrivate && pkgAsset.browser_download_url) {
+      triggerUrlDownload(pkgAsset.browser_download_url, pkgAsset.name);
+      return pkgAsset.name;
     }
 
     if (meta.blob_sha) {
-      const bRes = await ghFetch(`https://api.github.com/repos/${owner}/ios-keys/git/blobs/${meta.blob_sha}`, token);
+      const bRes = await ghFetch("https://api.github.com/repos/" + owner + "/ios-keys/git/blobs/" + meta.blob_sha, token);
       if (bRes.ok) {
         const bJson = await bRes.json();
-        const binStr = atob((bJson.content || "").replace(/\s/g, ""));
+        const cleanB64 = String(bJson.content || "").split(NL).join("").split("\r").join("").split(" ").join("");
+        const binStr = atob(cleanB64);
         const bytes = new Uint8Array(binStr.length);
         for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
-        triggerBytesDownload(bytes, apkAsset.name);
-        return apkAsset.name;
+        triggerBytesDownload(bytes, pkgAsset.name, mimeType);
+        return pkgAsset.name;
       }
     }
 
-    if (apkAsset.browser_download_url) {
-      triggerUrlDownload(apkAsset.browser_download_url, apkAsset.name);
-      return apkAsset.name;
+    if (pkgAsset.browser_download_url) {
+      triggerUrlDownload(pkgAsset.browser_download_url, pkgAsset.name);
+      return pkgAsset.name;
     }
     return false;
   }
 
-  window.downloadLatestProjectApk = async function() {
+  async function downloadProjectPackageByExt(ext) {
+    const isAab = ext === "aab";
+    const extUpper = isAab ? "AAB" : "APK";
+    const tagName = isAab ? "aab-latest" : "apk-latest";
+    const mimeType = isAab ? "application/octet-stream" : "application/vnd.android.package-archive";
+    const btnId = isAab ? "btnDownloadLatestAabLeft" : "btnDownloadLatestApkLeft";
+    const idleIcon = isAab ? "📦" : "📲";
+
     const owner = (localStorage.getItem("stavitel_gh_user") || document.getElementById("ghUsername")?.value || "drozkar-glitch").trim();
     const token = (localStorage.getItem("stavitel_gh_token") || document.getElementById("ghToken")?.value || "").trim();
     if (!owner || !token) {
@@ -4308,106 +4364,121 @@ jobs:
       return;
     }
 
-    const leftBtn = document.getElementById("btnDownloadLatestApkLeft");
+    const targetBtn = document.getElementById(btnId);
     const setBusy = (busy) => {
-      if (leftBtn) {
-        leftBtn.disabled = busy;
-        leftBtn.style.opacity = busy ? "0.7" : "1";
-        leftBtn.textContent = busy
-          ? `⏳ Stahuji .APK (${repo})...`
-          : `📲 Stáhnout poslední .APK (${repo})`;
+      if (targetBtn) {
+        targetBtn.disabled = busy;
+        targetBtn.style.opacity = busy ? "0.7" : "1";
+        targetBtn.textContent = busy
+          ? "⏳ Stahuji ." + extUpper + " (" + repo + ")..."
+          : idleIcon + " Stáhnout poslední ." + extUpper + " (" + repo + ")";
       }
     };
 
     setBusy(true);
     try {
-      log(`🔎 Hledám poslední sestavené .APK pro projekt "${repo}"...`, "info");
+      log("🔎 Hledám poslední sestavené ." + extUpper + " pro projekt \"" + repo + "\"...", "info");
 
-      const repoRes = await ghFetch(`https://api.github.com/repos/${owner}/${repo}?_cb=${Date.now()}`, token);
-      if (!repoRes.ok) throw new Error(`Repozitář "${owner}/${repo}" nebyl na GitHubu nalezen.`);
+      const repoRes = await ghFetch("https://api.github.com/repos/" + owner + "/" + repo + "?_cb=" + Date.now(), token);
+      if (!repoRes.ok) throw new Error("Repozitář \"" + owner + "/" + repo + "\" nebyl na GitHubu nalezen.");
       const repoInfo = await repoRes.json();
       const isPrivate = !!repoInfo.private;
 
-      const artRes = await ghFetch(`https://api.github.com/repos/${owner}/${repo}/actions/artifacts?per_page=30&_cb=${Date.now()}`, token);
+      const artRes = await ghFetch("https://api.github.com/repos/" + owner + "/" + repo + "/actions/artifacts?per_page=30&_cb=" + Date.now(), token);
       const artifacts = artRes.ok ? ((await artRes.json()).artifacts || []) : [];
       const validArts = artifacts.filter(a => !a.expired);
-      const latestArt = validArts.find(a => /android|apk/i.test(a.name)) || validArts.find(a => !/ios|ipa/i.test(a.name));
+      const latestArt = isAab
+        ? (validArts.find(a => /aab|android/i.test(a.name)) || validArts.find(a => !/ios|ipa|win|exe/i.test(a.name)))
+        : (validArts.find(a => /android|apk/i.test(a.name)) || validArts.find(a => !/ios|ipa|win|exe/i.test(a.name)));
 
-      const relCheck = await ghFetch(`https://api.github.com/repos/${owner}/${repo}/releases/tags/apk-latest?_cb=${Date.now()}`, token);
+      const relCheck = await ghFetch("https://api.github.com/repos/" + owner + "/" + repo + "/releases/tags/" + tagName + "?_cb=" + Date.now(), token);
       if (relCheck.ok) {
         const relData = await relCheck.json();
         let meta = {};
         try { meta = JSON.parse(relData.body || "{}"); } catch (e) {}
         if (!latestArt || String(meta.artifact_id) === String(latestArt.id)) {
-          const dlName = await downloadFromReleaseMeta(owner, token, isPrivate, relData);
+          const dlName = await downloadFromReleaseMeta(owner, token, isPrivate, relData, ext);
           if (dlName) {
-            log(`🎉 Stahuji poslední APK projektu "${repo}": ${dlName}`, "ok");
+            log("🎉 Stahuji poslední " + extUpper + " projektu \"" + repo + "\": " + dlName, "ok");
             return;
           }
         }
       }
 
       if (!latestArt) {
-        throw new Error(`V projektu "${repo}" zatím není žádný sestavený Android .APK artefakt. Nejprve spusť build.`);
+        throw new Error("V projektu \"" + repo + "\" zatím není žádný sestavený Android ." + extUpper + " artefakt. Nejprve spusť build.");
       }
 
       try {
         const directRes = await fetch(latestArt.archive_download_url, {
-          headers: { "Authorization": `Bearer ${token}`, "Accept": "application/vnd.github+json" }
+          headers: { "Authorization": "Bearer " + token, "Accept": "application/vnd.github+json" }
         });
         if (directRes.ok) {
           const zipBuf = await directRes.arrayBuffer();
-          const extracted = await extractApkFromZipBuffer(zipBuf);
-          triggerBytesDownload(extracted.bytes, extracted.name);
-          log(`🎉 Staženo poslední APK projektu "${repo}": ${extracted.name}`, "ok");
+          const extracted = await extractPackageFromZipBuffer(zipBuf, ext);
+          triggerBytesDownload(extracted.bytes, extracted.name, mimeType);
+          log("🎉 Staženo poslední " + extUpper + " projektu \"" + repo + "\": " + extracted.name, "ok");
           return;
         }
       } catch (corsErr) {}
 
-      log(`⚙️ Vytahuji čisté .APK z posledního buildu na GitHubu (cca 10–15 s)...`, "warn");
+      log("⚙️ Vytahuji čisté ." + extUpper + " z posledního buildu na GitHubu (cca 10–15 s)...", "warn");
       if (typeof ensureRepoVaultSecret === "function") {
         await ensureRepoVaultSecret(owner, "ios-keys", token);
       }
 
-      const vRepoRes = await ghFetch(`https://api.github.com/repos/${owner}/ios-keys`, token);
+      const vRepoRes = await ghFetch("https://api.github.com/repos/" + owner + "/ios-keys", token);
       const vBranch = vRepoRes.ok ? ((await vRepoRes.json()).default_branch || "main") : "main";
 
-      const wfCheck = await ghFetch(`https://api.github.com/repos/${owner}/ios-keys/contents/.github/workflows/apk_bridge.yml?ref=${vBranch}`, token);
-      if (!wfCheck.ok) {
-        await ghFetch(`https://api.github.com/repos/${owner}/ios-keys/contents/.github/workflows/apk_bridge.yml`, token, {
+      const wfCheck = await ghFetch("https://api.github.com/repos/" + owner + "/ios-keys/contents/.github/workflows/apk_bridge.yml?ref=" + vBranch + "&_cb=" + Date.now(), token);
+      let needWfUpdate = !wfCheck.ok;
+      let existingWfSha = "";
+      if (wfCheck.ok) {
+        const wfMeta = await wfCheck.json();
+        existingWfSha = wfMeta.sha || "";
+        try {
+          const wfRaw = atob(String(wfMeta.content || "").split(NL).join("").split("\r").join(""));
+          if (wfRaw.indexOf("file_ext") === -1) needWfUpdate = true;
+        } catch (_) {}
+      }
+      if (needWfUpdate) {
+        const putBody = {
+          message: "Aktualizace APK & AAB Bridge Extractoru [skip ci]",
+          content: btoa(unescape(encodeURIComponent(getApkBridgeWorkflowYaml()))),
+          branch: vBranch
+        };
+        if (existingWfSha) putBody.sha = existingWfSha;
+        await ghFetch("https://api.github.com/repos/" + owner + "/ios-keys/contents/.github/workflows/apk_bridge.yml", token, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            message: "Instalace APK Bridge Extractoru [skip ci]",
-            content: btoa(unescape(encodeURIComponent(getApkBridgeWorkflowYaml()))),
-            branch: vBranch
-          })
+          body: JSON.stringify(putBody)
         });
         await new Promise(r => setTimeout(r, 2500));
       }
 
-      const beforeRunsRes = await ghFetch(`https://api.github.com/repos/${owner}/ios-keys/actions/workflows/apk_bridge.yml/runs?per_page=5&_cb=${Date.now()}`, token);
+      const beforeRunsRes = await ghFetch("https://api.github.com/repos/" + owner + "/ios-keys/actions/workflows/apk_bridge.yml/runs?per_page=5&_cb=" + Date.now(), token);
       const oldIds = new Set(beforeRunsRes.ok ? ((await beforeRunsRes.json()).workflow_runs || []).map(r => r.id) : []);
 
-      const dispRes = await ghFetch(`https://api.github.com/repos/${owner}/ios-keys/actions/workflows/apk_bridge.yml/dispatches`, token, {
+      const dispRes = await ghFetch("https://api.github.com/repos/" + owner + "/ios-keys/actions/workflows/apk_bridge.yml/dispatches", token, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ref: vBranch,
           inputs: {
             target_repo: repo,
-            artifact_id: String(latestArt.id)
+            artifact_id: String(latestArt.id),
+            file_ext: ext
           }
         })
       });
       if (!dispRes.ok && dispRes.status !== 204) {
-        throw new Error(`Nepodařilo se spustit extrakci APK (${dispRes.status}).`);
+        throw new Error("Nepodařilo se spustit extrakci " + extUpper + " (" + dispRes.status + ").");
       }
 
       let finishedRun = null;
       for (let i = 0; i < 30; i++) {
         await new Promise(r => setTimeout(r, 3000));
-        const pollRes = await ghFetch(`https://api.github.com/repos/${owner}/ios-keys/actions/workflows/apk_bridge.yml/runs?per_page=5&_cb=${Date.now()}`, token);
+        const pollRes = await ghFetch("https://api.github.com/repos/" + owner + "/ios-keys/actions/workflows/apk_bridge.yml/runs?per_page=5&_cb=" + Date.now(), token);
         if (!pollRes.ok) continue;
         const candidate = ((await pollRes.json()).workflow_runs || []).find(r => !oldIds.has(r.id));
         if (candidate && candidate.status === "completed") {
@@ -4417,65 +4488,96 @@ jobs:
       }
 
       if (finishedRun) {
-        await ghFetch(`https://api.github.com/repos/${owner}/ios-keys/actions/runs/${finishedRun.id}`, token, { method: "DELETE" });
+        await ghFetch("https://api.github.com/repos/" + owner + "/ios-keys/actions/runs/" + finishedRun.id, token, { method: "DELETE" });
         if (finishedRun.conclusion !== "success") {
-          throw new Error("Extrakce APK na serveru skončila chybou.");
+          throw new Error("Extrakce " + extUpper + " na serveru skončila chybou.");
         }
       } else {
-        throw new Error("Vypršel časový limit při přípravě .APK souboru.");
+        throw new Error("Vypršel časový limit při přípravě ." + extUpper + " souboru.");
       }
 
-      const finalRel = await ghFetch(`https://api.github.com/repos/${owner}/${repo}/releases/tags/apk-latest?_cb=${Date.now()}`, token);
+      const finalRel = await ghFetch("https://api.github.com/repos/" + owner + "/" + repo + "/releases/tags/" + tagName + "?_cb=" + Date.now(), token);
       if (finalRel && finalRel.ok) {
-        const dlName = await downloadFromReleaseMeta(owner, token, isPrivate, await finalRel.json());
+        const dlName = await downloadFromReleaseMeta(owner, token, isPrivate, await finalRel.json(), ext);
         if (dlName) {
-          log(`🎉 Stahuji poslední APK projektu "${repo}": ${dlName}`, "ok");
+          log("🎉 Stahuji poslední " + extUpper + " projektu \"" + repo + "\": " + dlName, "ok");
           return;
         }
       }
-      throw new Error("Soubor .APK se nepodařilo po rozbalení načíst.");
+      throw new Error("Soubor ." + extUpper + " se nepodařilo po rozbalení načíst.");
     } catch (err) {
-      log(`❌ Chyba při stahování .APK: ${err.message}`, "err");
+      log("❌ Chyba při stahování ." + extUpper + ": " + err.message, "err");
     } finally {
       setBusy(false);
     }
+  }
+
+  window.downloadLatestProjectApk = function() {
+    return downloadProjectPackageByExt("apk");
   };
 
-  // Vložení čistého tlačítka do levého spodního sektoru (SAMOSTATNÉ AKCE S PAMĚTÍ)
-  const allBtns = Array.from(document.querySelectorAll("button"));
-  const jenNaGhBtn = allBtns.find(b => b.id !== "btnDownloadLatestApkLeft" && b.textContent.includes("Jen na GitHub"));
-  if (jenNaGhBtn && jenNaGhBtn.parentElement) {
-    const leftContainer = jenNaGhBtn.parentElement;
-    leftContainer.style.flexWrap = "wrap";
+  window.downloadLatestProjectAab = function() {
+    return downloadProjectPackageByExt("aab");
+  };
+
+  function mountApkAndAabButtons() {
+    const allBtns = Array.from(document.querySelectorAll("button"));
+    const jenNaGhBtn = allBtns.find(b => b.id !== "btnDownloadLatestApkLeft" && b.id !== "btnDownloadLatestAabLeft" && b.textContent.includes("Jen na GitHub"));
     let leftBtn = document.getElementById("btnDownloadLatestApkLeft");
+    const leftContainer = (leftBtn && leftBtn.parentElement) || (jenNaGhBtn && jenNaGhBtn.parentElement) || document.querySelector(".tools-buttons");
+    if (!leftContainer) return;
+
+    leftContainer.style.flexWrap = "wrap";
+    const btnClass = (jenNaGhBtn && jenNaGhBtn.className) || (leftBtn && leftBtn.className) || "btn-secondary";
+
     if (!leftBtn) {
       leftBtn = document.createElement("button");
       leftBtn.id = "btnDownloadLatestApkLeft";
       leftBtn.type = "button";
-      leftBtn.className = jenNaGhBtn.className;
+      leftBtn.className = btnClass;
       leftContainer.appendChild(leftBtn);
     }
     leftBtn.style.cssText = "flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:2px;background:rgba(16,185,129,0.16);border:1px solid rgba(16,185,129,0.55);color:#ecfdf5;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;";
     leftBtn.disabled = false;
     leftBtn.onclick = () => window.downloadLatestProjectApk();
+
+    let aabBtn = document.getElementById("btnDownloadLatestAabLeft");
+    if (!aabBtn) {
+      aabBtn = document.createElement("button");
+      aabBtn.id = "btnDownloadLatestAabLeft";
+      aabBtn.type = "button";
+      aabBtn.className = "btn-secondary";
+    }
+    aabBtn.style.cssText = "flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:2px;background:rgba(14,165,233,0.16);border:1px solid rgba(56,189,248,0.55);color:#e0f2fe;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;";
+    if (!aabBtn.disabled) {
+      aabBtn.onclick = () => window.downloadLatestProjectAab();
+    }
+    if (leftBtn.nextElementSibling !== aabBtn) {
+      leftBtn.insertAdjacentElement("afterend", aabBtn);
+    }
+    updateApkButtonLabels();
   }
 
-  // Napojení trvalého hlídače na roletku projektů v Kroku 1
   const projSelect = getProjectSelectEl();
-  if (projSelect && !projSelect.__apkV2Bound) {
-    projSelect.__apkV2Bound = true;
+  if (projSelect && !projSelect.__apkAabV3Bound) {
+    projSelect.__apkAabV3Bound = true;
     projSelect.addEventListener("change", updateApkButtonLabels);
-    const obs = new MutationObserver(() => {
-      purgeSystemReposFromDropdown();
-    });
-    obs.observe(projSelect, { childList: true });
+    if (!projSelect.__apkV2Bound) {
+      projSelect.__apkV2Bound = true;
+      const obs = new MutationObserver(() => {
+        purgeSystemReposFromDropdown();
+      });
+      obs.observe(projSelect, { childList: true });
+    }
   }
 
+  mountApkAndAabButtons();
   purgeSystemReposFromDropdown();
-  setTimeout(purgeSystemReposFromDropdown, 600);
-  setTimeout(purgeSystemReposFromDropdown, 2000);
-})();
-</script><script id="autoVersionSyncScript">/* === STAVITEL_AUTO_VERSION_V1 === */
+  setTimeout(() => { mountApkAndAabButtons(); purgeSystemReposFromDropdown(); }, 150);
+  setTimeout(() => { mountApkAndAabButtons(); purgeSystemReposFromDropdown(); }, 650);
+  setTimeout(() => { mountApkAndAabButtons(); purgeSystemReposFromDropdown(); }, 1500);
+  setTimeout(() => { mountApkAndAabButtons(); purgeSystemReposFromDropdown(); }, 2600);
+})();</script><script id="autoVersionSyncScript">/* === STAVITEL_AUTO_VERSION_V1 === */
 (function installAutoProjectVersionSyncV1() {
   const versionCache = window.__stavitelVersionCache || (window.__stavitelVersionCache = {});
   let syncSeq = 0;
