@@ -7345,4 +7345,612 @@ jobs:
     else refreshWinPkgUi();
   })();
 </script>
+<script id="preflightAndLogDoctorScript">
+/* STAVITEL_PREFLIGHT_AND_DOCTOR_V1 */
+(function installPreflightAndLogDoctorV1() {
+    const LT = String.fromCharCode(60);
+    const GT = String.fromCharCode(62);
+    const SL = String.fromCharCode(47);
+    const NL = String.fromCharCode(10);
+    const EQ3 = "=".repeat(3);
+
+    function isLt(a, b) {
+      return String(a - b).charAt(0) === "-";
+    }
+
+    // 1. Rozšíření Windows 11 buildu o version.json a SHA256SUMS.txt bez zásahu do #windowsExePluginScript
+    function patchWinYamlWithSha256(rawYaml) {
+      if (typeof rawYaml !== "string" || !rawYaml || rawYaml.indexOf("SHA256SUMS.txt") !== -1) {
+        return rawYaml;
+      }
+      const s1 = "          import os, sys, re, glob, json, uuid, shutil, zipfile, subprocess, urllib.request, urllib.parse";
+      const r1 = "          import os, sys, re, glob, json, uuid, shutil, zipfile, hashlib, subprocess, urllib.request, urllib.parse";
+
+      const s2 = "          print('Hotovo EXE:', final_exe, os.path.getsize(final_exe), 'B')";
+      const r2 = [
+        "          exe_size = os.path.getsize(final_exe)",
+        "          h256 = hashlib.sha256()",
+        "          with open(final_exe, 'rb') as hf:",
+        "              for ch in iter(lambda: hf.read(1048576), b''): h256.update(ch)",
+        "          exe_sha256 = h256.hexdigest()",
+        "          sums_file = os.path.join('out_exe', 'SHA256SUMS.txt')",
+        "          open(sums_file, 'w', encoding='utf-8').write(f'{exe_sha256}  {final_name}' + chr(10))",
+        "          ver_file = os.path.join('out_exe', 'version.json')",
+        "          ver_obj = {'app_name': app_name, 'version': app_ver, 'build_number': build_num, 'full_version': f'{app_ver}.{build_num}', 'pkg_type': pkg_type, 'exe_name': final_name, 'size_bytes': exe_size, 'sha256': exe_sha256, 'download_url': ''}",
+        "          open(ver_file, 'w', encoding='utf-8').write(json.dumps(ver_obj, indent=2, ensure_ascii=False) + chr(10))",
+        "          print('Hotovo EXE:', final_exe, exe_size, 'B | SHA256:', exe_sha256)"
+      ].join(NL);
+
+      const s3 = "              meta = json.dumps({'exe_name': final_name, 'pkg_type': pkg_type, 'version': f'{app_ver}.{build_num}'})";
+      const r3 = "              meta = json.dumps({'exe_name': final_name, 'pkg_type': pkg_type, 'version': f'{app_ver}.{build_num}', 'sha256': exe_sha256, 'size_bytes': exe_size})";
+
+      const s4 = "              print('Publikovano v Release exe-latest:', up.get('browser_download_url', ''))";
+      const r4 = [
+        "              dl_url = up.get('browser_download_url', '')",
+        "              print('Publikovano v Release exe-latest:', dl_url)",
+        "              rid_v = rel['id']",
+        "              ver_obj['download_url'] = dl_url",
+        "              ver_b = (json.dumps(ver_obj, indent=2, ensure_ascii=False) + chr(10)).encode('utf-8')",
+        "              open(ver_file, 'wb').write(ver_b)",
+        "              gh_api(f'https://uploads.github.com/repos/{repo_full}/releases/{rid_v}/assets?name=version.json', method='POST', data=ver_b, ctype='application/json')",
+        "              with open(sums_file, 'rb') as sf:",
+        "                  gh_api(f'https://uploads.github.com/repos/{repo_full}/releases/{rid_v}/assets?name=SHA256SUMS.txt', method='POST', data=sf.read(), ctype='text/plain; charset=utf-8')"
+      ].join(NL);
+
+      const s5 = "          path: out_exe/*.exe";
+      const r5 = [
+        "          path: |",
+        "            out_exe/*.exe",
+        "            out_exe/version.json",
+        "            out_exe/SHA256SUMS.txt"
+      ].join(NL);
+
+      return rawYaml
+        .split(s1).join(r1)
+        .split(s2).join(r2)
+        .split(s3).join(r3)
+        .split(s4).join(r4)
+        .split(s5).join(r5);
+    }
+
+    window.__patchWinYamlWithSha256 = patchWinYamlWithSha256;
+    const baseWinYamlFn = window.__preDoctorWinYamlFn || window.buildWindowsExeWorkflowYaml;
+    if (typeof baseWinYamlFn === "function") {
+      window.__preDoctorWinYamlFn = baseWinYamlFn;
+      window.buildWindowsExeWorkflowYaml = function() {
+        return patchWinYamlWithSha256(baseWinYamlFn.apply(this, arguments));
+      };
+    }
+
+    // 2. Předletová kontrola kódu v Kroku 3
+    const M_RUN_O = EQ3 + "STAVITEL_RUN" + EQ3;
+    const M_RUN_C = EQ3 + "END_RUN" + EQ3;
+    const M_PAT_O = EQ3 + "STAVITEL_PATCH" + EQ3;
+    const M_PAT_C = EQ3 + "END_PATCH" + EQ3;
+    const M_FIL_O = EQ3 + "FILE:";
+    const M_FIL_C = EQ3 + "END_FILE" + EQ3;
+
+    window.__stavitelTruncatedFiles = window.__stavitelTruncatedFiles || [];
+    window.__stavitelUnclosedPasteMsg = window.__stavitelUnclosedPasteMsg || "";
+    let lastUnclosedSig = "";
+
+    let cssEl = document.getElementById("stavitelPreflightDoctorCss");
+    if (!cssEl) {
+      cssEl = document.createElement("style");
+      cssEl.id = "stavitelPreflightDoctorCss";
+      document.head.appendChild(cssEl);
+    }
+    cssEl.textContent = [
+      "html body div.tools-buttons " + GT + " #btnDiagnoseBuildError { flex: 1 1 100% !important; grid-column: 1 " + SL + " -1 !important; width: 100% !important; min-height: 44px !important; box-sizing: border-box !important; }",
+      "#preflightReportBox { margin-top: 10px; padding: 9px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.45; }",
+      "#preflightReportBox.pf-ok { background: rgba(16, 185, 129, 0.10); border: 1px solid rgba(16, 185, 129, 0.32); color: #6ee7b7; }",
+      "#preflightReportBox.pf-warn { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.42); color: #fde68a; }",
+      "#preflightReportBox.pf-err { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.50); color: #fecaca; }",
+      "#preflightReportBox ul { margin: 5px 0 0 18px; padding: 0; }",
+      "#preflightReportBox li { margin-bottom: 3px; }"
+    ].join(NL);
+
+    const KNOWN_EQUIV = {
+      "radiopm": "humorradio",
+      "humorradio": "humorradio",
+      "neonovekostky": "tetrisek",
+      "tetrisek": "tetrisek",
+      "taxiuser": "taximaresuser",
+      "taximaresuser": "taximaresuser"
+    };
+
+    function cleanNorm(s) {
+      if (!s) return "";
+      return String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+    }
+
+    function canonKey(s) {
+      const n = cleanNorm(s);
+      if (!n) return "";
+      if (KNOWN_EQUIV[n]) return KNOWN_EQUIV[n];
+      if (typeof projectAliases !== "undefined" && projectAliases && projectAliases[n]) {
+        return cleanNorm(projectAliases[n]);
+      }
+      return n;
+    }
+
+    function getSelectedRepoClean() {
+      const sel = document.getElementById("projectSelect");
+      if (!sel) return "";
+      const v = String(sel.value || "").trim();
+      if (!v || v === "__NEW__" || /^(stavitelaplikaci|ios-keys)$/i.test(v)) return "";
+      return v;
+    }
+
+    function evaluatePreflight(filesMap) {
+      const map = filesMap || (typeof stagedFiles !== "undefined" ? stagedFiles : {}) || {};
+      const paths = Object.keys(map);
+      const errors = [];
+      const warnings = [];
+
+      if (window.__stavitelUnclosedPasteMsg) errors.push(window.__stavitelUnclosedPasteMsg);
+
+      if (Array.isArray(window.__stavitelTruncatedFiles) && window.__stavitelTruncatedFiles.length !== 0) {
+        window.__stavitelTruncatedFiles = window.__stavitelTruncatedFiles.filter(function(p) { return !(p in map); });
+        window.__stavitelTruncatedFiles.forEach(function(p) {
+          errors.push('Soubor "' + p + '" nebyl při vložení ukončen značkou END_FILE (uříznutý výpis) a chybí v paměti.');
+        });
+      }
+
+      if (paths.length === 0 && errors.length === 0) {
+        return { empty: true, fileCount: 0, errors: errors, warnings: warnings };
+      }
+
+      let rootProjName = "";
+      let detectedFullPkg = "";
+      let detectedPkgSeg = "";
+      const drawLauncherRe = new RegExp("(^|" + SL + ")res" + SL + "drawable" + SL + "ic_launcher(_round)?\\.xml$", "i");
+      const adaptiveIconRe = new RegExp(LT + "\\s*adaptive-icon\\b", "i");
+      const appNameXmlRe = new RegExp(LT + "string\\s+name=[\"']app_name[\"'][^" + GT + "]*" + GT + "([\\s\\S]*?)" + LT + SL + "string" + GT, "i");
+      const appKtRe = new RegExp("(^|" + SL + ")App\\.kt$");
+      const nestedMapRe = new RegExp(LT + "\\s*Map\\s*" + LT);
+
+      for (let i = 0; i !== paths.length; i++) {
+        const p = paths[i];
+        const content = String(map[p] || "");
+
+        if (p === "settings.gradle.kts") {
+          const mRoot = content.match(/rootProject\.name\s*=\s*["']([^"']+)["']/);
+          if (mRoot && mRoot[1]) rootProjName = mRoot[1].trim();
+        }
+        if (!detectedFullPkg && (p.endsWith("build.gradle.kts") || p === "iosApp/project.yml")) {
+          const mId = content.match(/(?:applicationId|namespace)\s*=\s*["']([a-zA-Z0-9_.]+)["']/);
+          const mIos = content.match(/PRODUCT_BUNDLE_IDENTIFIER:\s*["']?([a-zA-Z0-9_.]+)["']?/);
+          const cand = (mId && mId[1]) || (mIos && mIos[1]) || "";
+          if (cand && cand.indexOf("$") === -1) detectedFullPkg = cand.trim();
+        }
+        if (!detectedFullPkg && p.endsWith(".kt")) {
+          const mPkg = content.match(/^\s*package\s+(cz\.[a-zA-Z0-9_.]+)/m);
+          if (mPkg && mPkg[1]) detectedFullPkg = mPkg[1].trim();
+        }
+
+        if (drawLauncherRe.test(p) && adaptiveIconRe.test(content)) {
+          errors.push('V "' + p + '" je zakázaná značka adaptive-icon (patří výhradně do mipmap-anydpi-v26, v res/drawable/ musí být layer-list).');
+        }
+        if (p.endsWith(".kt") && content.indexOf("CredentialManager") !== -1 && /\bapplicationContext\b/.test(content)) {
+          errors.push('V "' + p + '" se u CredentialManager používá applicationContext místo rozbalené Activity.');
+        }
+        if (p.endsWith(".kt") && content.indexOf("LaunchedEffect") !== -1 && content.indexOf("loadCredentials(") !== -1) {
+          if (/LaunchedEffect\s*\([^)]*\)\s*\{[\s\S]{0,450}?loadCredentials\s*\(/.test(content)) {
+            warnings.push('V "' + p + '" se loadCredentials() spouští automaticky v LaunchedEffect místo po klepnutí na tlačítko.');
+          }
+        }
+        if (p.endsWith("strings.xml")) {
+          const mName = content.match(appNameXmlRe);
+          if (mName && mName[1] && (mName[1].indexOf("\u2013") !== -1 || mName[1].indexOf("\u2014") !== -1 || mName[1].indexOf("--") !== -1)) {
+            warnings.push('V "' + p + '" obsahuje app_name zakázanou pomlčku (– nebo --).');
+          }
+        }
+        if (appKtRe.test(p) && !/safeDrawing|safeContent|systemBars|windowInsetsPadding/.test(content)) {
+          warnings.push('V "' + p + '" chybí .windowInsetsPadding(WindowInsets.safeDrawing) pro Edge-to-Edge zobrazení.');
+        }
+        if (p.endsWith(".kt") && nestedMapRe.test(content)) {
+          warnings.push('V "' + p + '" je vnořený zápis Map přímo za znakem zobáčku (použij kotlin.collections.Map).');
+        }
+      }
+
+      if (detectedFullPkg) {
+        const parts = detectedFullPkg.split(".");
+        if (detectedFullPkg.indexOf("cz.mares.taxi.user") === 0) detectedPkgSeg = "taxiuser";
+        else if (!isLt(parts.length, 3)) detectedPkgSeg = parts[2];
+        else detectedPkgSeg = parts[parts.length - 1];
+      }
+
+      if (rootProjName && detectedPkgSeg) {
+        const rTrim = rootProjName.trim();
+        if (/pm$/i.test(rTrim) && !/pm$/i.test(detectedPkgSeg) && canonKey(rTrim) !== canonKey(detectedPkgSeg)) {
+          errors.push('Kolize v settings.gradle.kts: rootProject.name = "' + rTrim + '" má příponu PM, ale balíček je "' + detectedFullPkg + '" (sjednoť na "' + detectedPkgSeg + '").');
+        } else if (canonKey(rTrim) !== canonKey(detectedPkgSeg)) {
+          warnings.push('Vnitřní neshoda: settings.gradle.kts má rootProject.name = "' + rTrim + '", zatímco balíček je "' + detectedFullPkg + '".');
+        }
+      }
+
+      const hasKt = paths.some(function(x) { return x.endsWith(".kt") || x.endsWith(".kts"); });
+      const hasPy = paths.some(function(x) { return x.endsWith(".py") || x === "requirements.txt"; });
+      if (hasPy && !hasKt) {
+        ["main.py", "requirements.txt"].forEach(function(wp) {
+          if ((wp in map) && !/STAVITEL_WIN_APP\s*:/.test(String(map[wp] || ""))) {
+            warnings.push('Ve Windows 11 souboru "' + wp + '" chybí hlavička "# STAVITEL_WIN_APP: NazevProjektu".');
+          }
+        });
+      }
+
+      return { empty: false, fileCount: paths.length, errors: errors, warnings: warnings };
+    }
+
+    window.evaluateStavitelPreflight = evaluatePreflight;
+
+    function renderPreflightBox() {
+      let box = document.getElementById("preflightReportBox");
+      if (!box) {
+        const fl = document.getElementById("fileList");
+        const panel = fl ? fl.parentElement : null;
+        if (!panel) return;
+        box = document.createElement("div");
+        box.id = "preflightReportBox";
+        panel.appendChild(box);
+      }
+      const rep = evaluatePreflight();
+      if (rep.empty) {
+        box.className = "hidden";
+        box.innerHTML = "";
+        return;
+      }
+      box.innerHTML = "";
+      if (rep.errors.length !== 0) {
+        box.className = "pf-err";
+        const hdr = document.createElement("div");
+        hdr.style.fontWeight = "700";
+        hdr.textContent = "❌ Předletová kontrola kódu odhalila chybu (" + rep.errors.length + "):";
+        box.appendChild(hdr);
+        const ul = document.createElement("ul");
+        rep.errors.concat(rep.warnings.map(function(w) { return "⚠️ " + w; })).forEach(function(it) {
+          const li = document.createElement("li"); li.textContent = it; ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      } else if (rep.warnings.length !== 0) {
+        box.className = "pf-warn";
+        const hdr = document.createElement("div");
+        hdr.style.fontWeight = "700";
+        hdr.textContent = "⚠️ Předletová kontrola – upozornění (" + rep.warnings.length + "):";
+        box.appendChild(hdr);
+        const ul = document.createElement("ul");
+        rep.warnings.forEach(function(it) {
+          const li = document.createElement("li"); li.textContent = it; ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      } else {
+        box.className = "pf-ok";
+        box.textContent = "🛡️ Předletová kontrola v pořádku (" + rep.fileCount + " souborů bez vnitřních kolizí a zakázaných zápisů).";
+      }
+    }
+
+    window.renderStavitelPreflightBox = renderPreflightBox;
+
+    const origPaste = window.__prePreflightHandlePaste || window.handlePasteInput;
+    if (typeof origPaste === "function") {
+      window.__prePreflightHandlePaste = origPaste;
+      window.handlePasteInput = async function() {
+        const rawEl = document.getElementById("rawInput");
+        const raw = rawEl ? String(rawEl.value || "") : "";
+        if (!raw.trim()) return await origPaste.apply(this, arguments);
+
+        if (raw.indexOf(M_RUN_O) !== -1 && raw.indexOf(M_RUN_C) === -1) {
+          window.__stavitelUnclosedPasteMsg = "Vložený skript STAVITEL_RUN nemá na konci značku END_RUN — nelze ho spustit.";
+          renderPreflightBox();
+          if (lastUnclosedSig !== "R" + raw.length && typeof window.log === "function") {
+            lastUnclosedSig = "R" + raw.length;
+            window.log("❌ " + window.__stavitelUnclosedPasteMsg, "err");
+          }
+          return;
+        }
+        if (raw.indexOf(M_PAT_O) !== -1 && raw.indexOf(M_PAT_C) === -1) {
+          window.__stavitelUnclosedPasteMsg = "Vložená záplata STAVITEL_PATCH nemá na konci značku END_PATCH.";
+          renderPreflightBox();
+          return;
+        }
+        window.__stavitelUnclosedPasteMsg = "";
+        lastUnclosedSig = "";
+
+        if (raw.indexOf(M_FIL_O) !== -1) {
+          const hRe = new RegExp(EQ3 + "FILE:\\s*([^\\r\\n=]+)" + EQ3, "g");
+          const hdrs = [];
+          let hm;
+          while ((hm = hRe.exec(raw)) !== null) {
+            hdrs.push({ path: hm[1].trim().replace(/^\/+/, ""), startIdx: hm.index + hm[0].length });
+          }
+          const trunc = [];
+          for (let i = 0; i !== hdrs.length; i++) {
+            const endPos = (i + 1 !== hdrs.length) ? hdrs[i + 1].startIdx : raw.length;
+            if (raw.slice(hdrs[i].startIdx, endPos).indexOf(M_FIL_C) === -1) trunc.push(hdrs[i].path);
+          }
+          if (trunc.length !== 0) {
+            trunc.forEach(function(tp) {
+              if (!window.__stavitelTruncatedFiles.includes(tp)) window.__stavitelTruncatedFiles.push(tp);
+              if (typeof window.log === "function") {
+                window.log('❌ NEÚPLNÝ VÝPIS: Soubor "' + tp + '" nemá značku END_FILE a nebyl načten!', "err");
+              }
+            });
+            if (trunc.length === hdrs.length) {
+              if (rawEl) rawEl.value = "";
+              renderPreflightBox();
+              return;
+            }
+          }
+        }
+        const r = await origPaste.apply(this, arguments);
+        renderPreflightBox();
+        return r;
+      };
+    }
+
+    ["renderFileList", "clearFiles", "resetFormAfterSuccess"].forEach(function(fnName) {
+      const key = "__prePf_" + fnName;
+      const orig = window[key] || window[fnName];
+      if (typeof orig === "function") {
+        window[key] = orig;
+        window[fnName] = function() {
+          if (fnName !== "renderFileList") {
+            window.__stavitelTruncatedFiles = [];
+            window.__stavitelUnclosedPasteMsg = "";
+          }
+          const r = orig.apply(this, arguments);
+          renderPreflightBox();
+          return r;
+        };
+      }
+    });
+
+    function checkBeforePush() {
+      const cnt = (typeof stagedFiles !== "undefined" && stagedFiles) ? Object.keys(stagedFiles).length : 0;
+      if (cnt === 0 && (!window.__stavitelTruncatedFiles || window.__stavitelTruncatedFiles.length === 0)) return true;
+      const rep = evaluatePreflight();
+      if (rep.errors.length !== 0) {
+        const ok = window.confirm("❌ PŘEDLETOVÁ KONTROLA ODHALILA CHYBU:" + NL + NL + "• " + rep.errors.join(NL + "• ") + NL + NL + "Chceš přesto pokračovat v odeslání na GitHub?");
+        if (!ok && typeof window.log === "function") window.log("🛑 Odeslání zastaveno předletovou kontrolou.", "warn");
+        return ok;
+      }
+      return true;
+    }
+
+    ["runFullPipeline", "pushToGitHubOnly"].forEach(function(fnName) {
+      const key = "__prePfPush_" + fnName;
+      const orig = window[key] || window[fnName];
+      if (typeof orig === "function") {
+        window[key] = orig;
+        window[fnName] = async function() {
+          if (!checkBeforePush()) return;
+          return await orig.apply(this, arguments);
+        };
+      }
+    });
+
+    // 3. Doktor buildů: 🩺 Výtah chyby posledního buildu (<projekt>)
+    function extractRelevantErrorLines(rawLogText) {
+      if (!rawLogText) return [];
+      const rawLines = String(rawLogText).split(NL).map(function(l) {
+        return String(l || "").replace(/\x1b\[[0-9;]*m/g, "").replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+/, "").replace(/\r$/, "");
+      });
+      const errRe = new RegExp("(?:^e:\\s*file:|^e:\\s+|FAILURE:\\s*Build failed|\\*\\s*What went wrong:|Execution failed for task|Unresolved reference|Android resource linking failed|AAPT:\\s*error|\\berror:\\s+|ARCHIVE FAILED|EXPORT FAILED|ITMS-\\d+|Traceback \\(most recent call last\\)|ModuleNotFoundError:|ImportError:|SyntaxError:|HttpError\\s+\\d+|" + "#" + "#\\[error\\]|❌|\\bCHYBA:)", "i");
+      const ignRe = /(?:Node\.js 20 actions are deprecated|FORCE_JAVASCRIPT_ACTIONS_TO_NODE24)/i;
+      const hits = [];
+      for (let i = 0; i !== rawLines.length; i++) {
+        const s = rawLines[i].trim();
+        if (s && !ignRe.test(s) && errRe.test(s)) hits.push(i);
+      }
+      const picked = new Set();
+      for (let h = 0; h !== hits.length; h++) {
+        const from = Math.max(0, hits[h] - 1);
+        const to = Math.min(rawLines.length - 1, hits[h] + 6);
+        for (let k = from; !isLt(to, k); k++) {
+          const c = rawLines[k].trimEnd();
+          if (c.trim() && !ignRe.test(c)) picked.add(k);
+        }
+        if (!isLt(picked.size, 65)) break;
+      }
+      if (isLt(picked.size, 10)) {
+        for (let k = Math.max(0, rawLines.length - 35); k !== rawLines.length; k++) {
+          const c = rawLines[k].trimEnd();
+          if (c.trim() && !ignRe.test(c)) picked.add(k);
+        }
+      }
+      return Array.from(picked).sort(function(a, b) { return a - b; }).slice(0, 65).map(function(idx) { return rawLines[idx].trimEnd(); });
+    }
+
+    async function fetchJobLogText(own, tk, repo, runId, job, failedSteps) {
+      try {
+        const rj = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/jobs/" + job.id + "/logs", { headers: { "Authorization": "Bearer " + tk } });
+        if (rj.ok) return await rj.text();
+      } catch (_) {}
+      if (typeof JSZip !== "undefined") {
+        try {
+          const rr = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + runId + "/logs", { headers: { "Authorization": "Bearer " + tk } });
+          if (rr.ok) {
+            const zip = await JSZip.loadAsync(await rr.arrayBuffer());
+            const names = Object.keys(zip.files).filter(function(n) { return !zip.files[n].dir && n.toLowerCase().endsWith(".txt"); });
+            const nums = failedSteps.map(function(s) { return String(s.number) + "_"; });
+            const match = names.find(function(n) { return n.indexOf(job.name) !== -1 && nums.some(function(sn) { return n.indexOf(sn) !== -1; }); }) ||
+                          names.find(function(n) { return nums.some(function(sn) { return n.indexOf(SL + sn) !== -1 || n.indexOf(sn) === 0; }); }) ||
+                          names.find(function(n) { return n.toLowerCase().indexOf(job.name.toLowerCase().slice(0, 12)) !== -1; });
+            if (match) return await zip.files[match].async("string");
+          }
+        } catch (_) {}
+      }
+      return "";
+    }
+
+    function openDoctorModal(titleTxt, bodyTxt, ghUrl, prevFail, onPrev) {
+      const old = document.getElementById("stavitelDoctorModal");
+      if (old) old.remove();
+      const ov = document.createElement("div");
+      ov.id = "stavitelDoctorModal";
+      ov.style.cssText = "position:fixed;inset:0;z-index:999999;background:rgba(2,6,23,0.84);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;";
+      const card = document.createElement("div");
+      card.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:16px;max-width:780px;width:100%;max-height:90vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,0.7);color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,sans-serif;";
+      const hdr = document.createElement("div");
+      hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;";
+      const h3 = document.createElement("div");
+      h3.textContent = titleTxt;
+      h3.style.cssText = "font-size:17px;font-weight:700;color:#f8fafc;";
+      const btnX = document.createElement("button");
+      btnX.type = "button"; btnX.textContent = "✖ Zavřít";
+      btnX.style.cssText = "padding:7px 12px;border-radius:9px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-size:12.5px;font-weight:600;cursor:pointer;";
+      btnX.onclick = function() { ov.remove(); };
+      hdr.appendChild(h3); hdr.appendChild(btnX); card.appendChild(hdr);
+      const pre = document.createElement("pre");
+      pre.textContent = bodyTxt;
+      pre.style.cssText = "background:#090d16;border:1px solid #334155;border-radius:10px;padding:13px;color:#e2e8f0;font-family:Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;max-height:58vh;white-space:pre-wrap;word-break:break-word;margin:0 0 14px 0;";
+      card.appendChild(pre);
+      const act = document.createElement("div");
+      act.style.cssText = "display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-end;";
+      if (prevFail && typeof onPrev === "function") {
+        const pb = document.createElement("button");
+        pb.type = "button"; pb.textContent = "🔎 Starší spadlý build #" + prevFail.run_number;
+        pb.style.cssText = "padding:10px 14px;border-radius:10px;border:1px solid #f59e0b;background:rgba(245,158,11,0.18);color:#fde68a;font-size:13px;font-weight:600;cursor:pointer;";
+        pb.onclick = function() { ov.remove(); onPrev(prevFail); };
+        act.appendChild(pb);
+      }
+      if (ghUrl) {
+        const lnk = document.createElement("a");
+        lnk.href = ghUrl; lnk.target = "_blank"; lnk.rel = "noopener"; lnk.textContent = "🔗 Otevřít krok na GitHubu";
+        lnk.style.cssText = "padding:10px 14px;border-radius:10px;border:1px solid #475569;background:#1e293b;color:#93c5fd;font-size:13px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;";
+        act.appendChild(lnk);
+      }
+      const cp = document.createElement("button");
+      cp.type = "button"; cp.textContent = "📋 Zkopírovat výtah pro AI";
+      cp.style.cssText = "padding:10px 15px;border-radius:10px;border:1px solid #10b981;background:rgba(16,185,129,0.24);color:#ecfdf5;font-size:13px;font-weight:700;cursor:pointer;";
+      cp.onclick = async function() {
+        try { await navigator.clipboard.writeText(bodyTxt); cp.textContent = "✅ Zkopírováno!"; }
+        catch (_) { cp.textContent = "⚠️ Označ text ručně"; }
+      };
+      act.appendChild(cp); card.appendChild(act); ov.appendChild(card); document.body.appendChild(ov);
+    }
+
+    function updateDoctorBtnLabel() {
+      const btn = document.getElementById("btnDiagnoseBuildError");
+      if (!btn || btn.disabled) return;
+      const repo = getSelectedRepoClean();
+      btn.textContent = repo ? ("🩺 Výtah chyby posledního buildu (" + repo + ")") : "🩺 Výtah chyby posledního buildu";
+    }
+
+    window.diagnoseLatestBuildError = async function(forcedRun) {
+      const own = String(localStorage.getItem("stavitel_gh_user") || (document.getElementById("ghUsername") && document.getElementById("ghUsername").value) || "drozkar-glitch").trim();
+      const tk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
+      if (!own || !tk) { alert("Nejprve vyplň a ulož své GitHub jméno a token."); return; }
+      const repo = getSelectedRepoClean();
+      if (!repo) { alert("Nejprve v Kroku 1 vyber projekt z roletky."); return; }
+      const btn = document.getElementById("btnDiagnoseBuildError");
+      if (btn) { btn.disabled = true; btn.style.opacity = "0.7"; btn.textContent = "⏳ Analyzuji poslední build (" + repo + ")..."; }
+      try {
+        let targetRun = forcedRun || null;
+        let note = "";
+        if (!targetRun) {
+          const rRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs?per_page=15&_cb=" + Date.now(), tk);
+          if (!rRes.ok) throw new Error("Nelze načíst GitHub Actions (HTTP " + rRes.status + ").");
+          const runs = (await rRes.json()).workflow_runs || [];
+          if (runs.length === 0) { alert('V projektu "' + repo + '" zatím neproběhl žádný build.'); return; }
+          const latest = runs[0];
+          const failed = runs.filter(function(r) { return r.conclusion === "failure" || r.conclusion === "timed_out" || r.conclusion === "startup_failure" || r.conclusion === "cancelled"; });
+          if (latest.status === "in_progress" || latest.status === "queued") {
+            const ljRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + latest.id + "/jobs?per_page=20&_cb=" + Date.now(), tk);
+            const lj = ljRes.ok ? ((await ljRes.json()).jobs || []) : [];
+            if (lj.some(function(j) { return j.conclusion === "failure" || j.conclusion === "timed_out"; })) {
+              targetRun = latest; note = "⚡ Build #" + latest.run_number + " ještě dobíhá, ale větev už spadla:";
+            } else if (failed.length !== 0) {
+              targetRun = failed[0]; note = "ℹ️ Právě běží build #" + latest.run_number + ". Níže je poslední spadlý build #" + targetRun.run_number + ":";
+            } else {
+              openDoctorModal("⏳ Build #" + latest.run_number + " právě běží", "Aktuální build probíhá bez chyby a žádný starší pád nebyl nalezen.", latest.html_url, null, null);
+              return;
+            }
+          } else if (latest.conclusion === "success") {
+            openDoctorModal("🟢 Poslední build (" + repo + ") je ZELENÝ", "Poslední build #" + latest.run_number + " (" + latest.name + ") skončil úspěšně (SUCCESS).", latest.html_url, failed[0] || null, function(p) { window.diagnoseLatestBuildError(p); });
+            return;
+          } else {
+            targetRun = failed[0] || latest;
+          }
+        }
+        const jRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + targetRun.id + "/jobs?per_page=30&_cb=" + Date.now(), tk);
+        if (!jRes.ok) throw new Error("Nelze načíst joby buildu (HTTP " + jRes.status + ").");
+        const allJobs = (await jRes.json()).jobs || [];
+        const badJobs = allJobs.filter(function(j) { return j.conclusion === "failure" || j.conclusion === "timed_out" || j.conclusion === "cancelled"; });
+        const jobsToScan = badJobs.length !== 0 ? badJobs : allJobs;
+        const lines = [];
+        if (note) lines.push(note, "");
+        lines.push("VÝTAH CHYBY BUILDU PROJEKTU: " + repo);
+        lines.push("Workflow: " + (targetRun.name || "Build") + " (#" + targetRun.run_number + ") | Stav: " + (targetRun.conclusion || targetRun.status));
+        lines.push("Odkaz: " + targetRun.html_url);
+        let firstUrl = targetRun.html_url;
+
+        for (let i = 0; i !== jobsToScan.length; i++) {
+          const jb = jobsToScan[i];
+          if (jb.html_url && firstUrl === targetRun.html_url) firstUrl = jb.html_url;
+          const fSteps = (jb.steps || []).filter(function(s) { return s.conclusion === "failure" || s.conclusion === "timed_out"; });
+          lines.push("", "SPADLÝ JOB: " + jb.name);
+          lines.push("Spadlý krok: " + (fSteps.length !== 0 ? fSteps.map(function(s) { return "#" + s.number + " " + s.name; }).join(", ") : "(neurčený krok)"));
+          try {
+            const aRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/check-runs/" + jb.id + "/annotations?_cb=" + Date.now(), tk);
+            if (aRes.ok) {
+              const anns = ((await aRes.json()) || []).filter(function(a) { return !/Node\.js 20 actions are deprecated/i.test(String(a.message || "")); });
+              anns.slice(0, 12).forEach(function(a) {
+                const loc = a.path && a.path !== ".github" ? (" [" + a.path + (a.start_line ? ":" + a.start_line : "") + "]") : "";
+                lines.push("  • (" + (a.annotation_level || "error") + ")" + loc + " " + String(a.message || "").trim());
+              });
+            }
+          } catch (_) {}
+          const rawLog = await fetchJobLogText(own, tk, repo, targetRun.id, jb, fSteps);
+          if (rawLog) {
+            lines.push("Chybové řádky z logu:");
+            extractRelevantErrorLines(rawLog).forEach(function(ln) { lines.push("  " + ln); });
+          }
+        }
+        const report = lines.join(NL);
+        try { await navigator.clipboard.writeText(report); } catch (_) {}
+        if (typeof window.log === "function") window.log("🩺 Výtah chyby #" + targetRun.run_number + " (" + repo + ") zkopírován do schránky.", "warn");
+        openDoctorModal("🩺 Výtah chyby buildu #" + targetRun.run_number + " (" + repo + ")", report, firstUrl, null, null);
+      } catch (err) {
+        if (typeof window.log === "function") window.log("❌ Chyba čtení logu: " + err.message, "err");
+        else alert("Chyba čtení logu: " + err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.style.opacity = "1"; }
+        updateDoctorBtnLabel();
+      }
+    };
+
+    function mountDoctorButton() {
+      const checkBtn = document.getElementById("btnCheckStoresStatus");
+      const zipBot = document.getElementById("btnDownloadStavitelZipBottom");
+      const container = (checkBtn && checkBtn.parentElement) || (zipBot && zipBot.parentElement) || Array.from(document.querySelectorAll(".tools-buttons"))[1];
+      if (!container) return;
+      container.style.flexWrap = "wrap";
+      let btn = document.getElementById("btnDiagnoseBuildError");
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.id = "btnDiagnoseBuildError";
+        btn.type = "button";
+        btn.className = "btn-secondary";
+        if (checkBtn) container.insertBefore(btn, checkBtn);
+        else container.appendChild(btn);
+      }
+      btn.style.cssText = "flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:2px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.55);color:#fef3c7;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;";
+      btn.disabled = false;
+      btn.onclick = function() { window.diagnoseLatestBuildError(); };
+      updateDoctorBtnLabel();
+    }
+
+    const projSel = document.getElementById("projectSelect");
+    if (projSel && !projSel.__preflightDoctorBound) {
+      projSel.__preflightDoctorBound = true;
+      projSel.addEventListener("change", function() { updateDoctorBtnLabel(); renderPreflightBox(); });
+      new MutationObserver(updateDoctorBtnLabel).observe(projSel, { childList: true });
+    }
+    mountDoctorButton();
+    renderPreflightBox();
+    setTimeout(function() { mountDoctorButton(); renderPreflightBox(); }, 350);
+  })();
+</script>
 </body></html>
