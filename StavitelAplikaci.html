@@ -7345,614 +7345,6 @@ jobs:
     else refreshWinPkgUi();
   })();
 </script>
-<script id="preflightAndLogDoctorScript">
-/* STAVITEL_PREFLIGHT_AND_DOCTOR_V1 */
-(function installPreflightAndLogDoctorV1() {
-    const LT = String.fromCharCode(60);
-    const GT = String.fromCharCode(62);
-    const SL = String.fromCharCode(47);
-    const NL = String.fromCharCode(10);
-    const EQ3 = "=".repeat(3);
-
-    function isLt(a, b) {
-      return String(a - b).charAt(0) === "-";
-    }
-
-    // 1. Rozšíření Windows 11 buildu o version.json a SHA256SUMS.txt bez zásahu do #windowsExePluginScript
-    function patchWinYamlWithSha256(rawYaml) {
-      if (typeof rawYaml !== "string" || !rawYaml || rawYaml.indexOf("SHA256SUMS.txt") !== -1) {
-        return rawYaml;
-      }
-      const s1 = "          import os, sys, re, glob, json, uuid, shutil, zipfile, subprocess, urllib.request, urllib.parse";
-      const r1 = "          import os, sys, re, glob, json, uuid, shutil, zipfile, hashlib, subprocess, urllib.request, urllib.parse";
-
-      const s2 = "          print('Hotovo EXE:', final_exe, os.path.getsize(final_exe), 'B')";
-      const r2 = [
-        "          exe_size = os.path.getsize(final_exe)",
-        "          h256 = hashlib.sha256()",
-        "          with open(final_exe, 'rb') as hf:",
-        "              for ch in iter(lambda: hf.read(1048576), b''): h256.update(ch)",
-        "          exe_sha256 = h256.hexdigest()",
-        "          sums_file = os.path.join('out_exe', 'SHA256SUMS.txt')",
-        "          open(sums_file, 'w', encoding='utf-8').write(f'{exe_sha256}  {final_name}' + chr(10))",
-        "          ver_file = os.path.join('out_exe', 'version.json')",
-        "          ver_obj = {'app_name': app_name, 'version': app_ver, 'build_number': build_num, 'full_version': f'{app_ver}.{build_num}', 'pkg_type': pkg_type, 'exe_name': final_name, 'size_bytes': exe_size, 'sha256': exe_sha256, 'download_url': ''}",
-        "          open(ver_file, 'w', encoding='utf-8').write(json.dumps(ver_obj, indent=2, ensure_ascii=False) + chr(10))",
-        "          print('Hotovo EXE:', final_exe, exe_size, 'B | SHA256:', exe_sha256)"
-      ].join(NL);
-
-      const s3 = "              meta = json.dumps({'exe_name': final_name, 'pkg_type': pkg_type, 'version': f'{app_ver}.{build_num}'})";
-      const r3 = "              meta = json.dumps({'exe_name': final_name, 'pkg_type': pkg_type, 'version': f'{app_ver}.{build_num}', 'sha256': exe_sha256, 'size_bytes': exe_size})";
-
-      const s4 = "              print('Publikovano v Release exe-latest:', up.get('browser_download_url', ''))";
-      const r4 = [
-        "              dl_url = up.get('browser_download_url', '')",
-        "              print('Publikovano v Release exe-latest:', dl_url)",
-        "              rid_v = rel['id']",
-        "              ver_obj['download_url'] = dl_url",
-        "              ver_b = (json.dumps(ver_obj, indent=2, ensure_ascii=False) + chr(10)).encode('utf-8')",
-        "              open(ver_file, 'wb').write(ver_b)",
-        "              gh_api(f'https://uploads.github.com/repos/{repo_full}/releases/{rid_v}/assets?name=version.json', method='POST', data=ver_b, ctype='application/json')",
-        "              with open(sums_file, 'rb') as sf:",
-        "                  gh_api(f'https://uploads.github.com/repos/{repo_full}/releases/{rid_v}/assets?name=SHA256SUMS.txt', method='POST', data=sf.read(), ctype='text/plain; charset=utf-8')"
-      ].join(NL);
-
-      const s5 = "          path: out_exe/*.exe";
-      const r5 = [
-        "          path: |",
-        "            out_exe/*.exe",
-        "            out_exe/version.json",
-        "            out_exe/SHA256SUMS.txt"
-      ].join(NL);
-
-      return rawYaml
-        .split(s1).join(r1)
-        .split(s2).join(r2)
-        .split(s3).join(r3)
-        .split(s4).join(r4)
-        .split(s5).join(r5);
-    }
-
-    window.__patchWinYamlWithSha256 = patchWinYamlWithSha256;
-    const baseWinYamlFn = window.__preDoctorWinYamlFn || window.buildWindowsExeWorkflowYaml;
-    if (typeof baseWinYamlFn === "function") {
-      window.__preDoctorWinYamlFn = baseWinYamlFn;
-      window.buildWindowsExeWorkflowYaml = function() {
-        return patchWinYamlWithSha256(baseWinYamlFn.apply(this, arguments));
-      };
-    }
-
-    // 2. Předletová kontrola kódu v Kroku 3
-    const M_RUN_O = EQ3 + "STAVITEL_RUN" + EQ3;
-    const M_RUN_C = EQ3 + "END_RUN" + EQ3;
-    const M_PAT_O = EQ3 + "STAVITEL_PATCH" + EQ3;
-    const M_PAT_C = EQ3 + "END_PATCH" + EQ3;
-    const M_FIL_O = EQ3 + "FILE:";
-    const M_FIL_C = EQ3 + "END_FILE" + EQ3;
-
-    window.__stavitelTruncatedFiles = window.__stavitelTruncatedFiles || [];
-    window.__stavitelUnclosedPasteMsg = window.__stavitelUnclosedPasteMsg || "";
-    let lastUnclosedSig = "";
-
-    let cssEl = document.getElementById("stavitelPreflightDoctorCss");
-    if (!cssEl) {
-      cssEl = document.createElement("style");
-      cssEl.id = "stavitelPreflightDoctorCss";
-      document.head.appendChild(cssEl);
-    }
-    cssEl.textContent = [
-      "html body div.tools-buttons " + GT + " #btnDiagnoseBuildError { flex: 1 1 100% !important; grid-column: 1 " + SL + " -1 !important; width: 100% !important; min-height: 44px !important; box-sizing: border-box !important; }",
-      "#preflightReportBox { margin-top: 10px; padding: 9px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.45; }",
-      "#preflightReportBox.pf-ok { background: rgba(16, 185, 129, 0.10); border: 1px solid rgba(16, 185, 129, 0.32); color: #6ee7b7; }",
-      "#preflightReportBox.pf-warn { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.42); color: #fde68a; }",
-      "#preflightReportBox.pf-err { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.50); color: #fecaca; }",
-      "#preflightReportBox ul { margin: 5px 0 0 18px; padding: 0; }",
-      "#preflightReportBox li { margin-bottom: 3px; }"
-    ].join(NL);
-
-    const KNOWN_EQUIV = {
-      "radiopm": "humorradio",
-      "humorradio": "humorradio",
-      "neonovekostky": "tetrisek",
-      "tetrisek": "tetrisek",
-      "taxiuser": "taximaresuser",
-      "taximaresuser": "taximaresuser"
-    };
-
-    function cleanNorm(s) {
-      if (!s) return "";
-      return String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
-    }
-
-    function canonKey(s) {
-      const n = cleanNorm(s);
-      if (!n) return "";
-      if (KNOWN_EQUIV[n]) return KNOWN_EQUIV[n];
-      if (typeof projectAliases !== "undefined" && projectAliases && projectAliases[n]) {
-        return cleanNorm(projectAliases[n]);
-      }
-      return n;
-    }
-
-    function getSelectedRepoClean() {
-      const sel = document.getElementById("projectSelect");
-      if (!sel) return "";
-      const v = String(sel.value || "").trim();
-      if (!v || v === "__NEW__" || /^(stavitelaplikaci|ios-keys)$/i.test(v)) return "";
-      return v;
-    }
-
-    function evaluatePreflight(filesMap) {
-      const map = filesMap || (typeof stagedFiles !== "undefined" ? stagedFiles : {}) || {};
-      const paths = Object.keys(map);
-      const errors = [];
-      const warnings = [];
-
-      if (window.__stavitelUnclosedPasteMsg) errors.push(window.__stavitelUnclosedPasteMsg);
-
-      if (Array.isArray(window.__stavitelTruncatedFiles) && window.__stavitelTruncatedFiles.length !== 0) {
-        window.__stavitelTruncatedFiles = window.__stavitelTruncatedFiles.filter(function(p) { return !(p in map); });
-        window.__stavitelTruncatedFiles.forEach(function(p) {
-          errors.push('Soubor "' + p + '" nebyl při vložení ukončen značkou END_FILE (uříznutý výpis) a chybí v paměti.');
-        });
-      }
-
-      if (paths.length === 0 && errors.length === 0) {
-        return { empty: true, fileCount: 0, errors: errors, warnings: warnings };
-      }
-
-      let rootProjName = "";
-      let detectedFullPkg = "";
-      let detectedPkgSeg = "";
-      const drawLauncherRe = new RegExp("(^|" + SL + ")res" + SL + "drawable" + SL + "ic_launcher(_round)?\\.xml$", "i");
-      const adaptiveIconRe = new RegExp(LT + "\\s*adaptive-icon\\b", "i");
-      const appNameXmlRe = new RegExp(LT + "string\\s+name=[\"']app_name[\"'][^" + GT + "]*" + GT + "([\\s\\S]*?)" + LT + SL + "string" + GT, "i");
-      const appKtRe = new RegExp("(^|" + SL + ")App\\.kt$");
-      const nestedMapRe = new RegExp(LT + "\\s*Map\\s*" + LT);
-
-      for (let i = 0; i !== paths.length; i++) {
-        const p = paths[i];
-        const content = String(map[p] || "");
-
-        if (p === "settings.gradle.kts") {
-          const mRoot = content.match(/rootProject\.name\s*=\s*["']([^"']+)["']/);
-          if (mRoot && mRoot[1]) rootProjName = mRoot[1].trim();
-        }
-        if (!detectedFullPkg && (p.endsWith("build.gradle.kts") || p === "iosApp/project.yml")) {
-          const mId = content.match(/(?:applicationId|namespace)\s*=\s*["']([a-zA-Z0-9_.]+)["']/);
-          const mIos = content.match(/PRODUCT_BUNDLE_IDENTIFIER:\s*["']?([a-zA-Z0-9_.]+)["']?/);
-          const cand = (mId && mId[1]) || (mIos && mIos[1]) || "";
-          if (cand && cand.indexOf("$") === -1) detectedFullPkg = cand.trim();
-        }
-        if (!detectedFullPkg && p.endsWith(".kt")) {
-          const mPkg = content.match(/^\s*package\s+(cz\.[a-zA-Z0-9_.]+)/m);
-          if (mPkg && mPkg[1]) detectedFullPkg = mPkg[1].trim();
-        }
-
-        if (drawLauncherRe.test(p) && adaptiveIconRe.test(content)) {
-          errors.push('V "' + p + '" je zakázaná značka adaptive-icon (patří výhradně do mipmap-anydpi-v26, v res/drawable/ musí být layer-list).');
-        }
-        if (p.endsWith(".kt") && content.indexOf("CredentialManager") !== -1 && /\bapplicationContext\b/.test(content)) {
-          errors.push('V "' + p + '" se u CredentialManager používá applicationContext místo rozbalené Activity.');
-        }
-        if (p.endsWith(".kt") && content.indexOf("LaunchedEffect") !== -1 && content.indexOf("loadCredentials(") !== -1) {
-          if (/LaunchedEffect\s*\([^)]*\)\s*\{[\s\S]{0,450}?loadCredentials\s*\(/.test(content)) {
-            warnings.push('V "' + p + '" se loadCredentials() spouští automaticky v LaunchedEffect místo po klepnutí na tlačítko.');
-          }
-        }
-        if (p.endsWith("strings.xml")) {
-          const mName = content.match(appNameXmlRe);
-          if (mName && mName[1] && (mName[1].indexOf("\u2013") !== -1 || mName[1].indexOf("\u2014") !== -1 || mName[1].indexOf("--") !== -1)) {
-            warnings.push('V "' + p + '" obsahuje app_name zakázanou pomlčku (– nebo --).');
-          }
-        }
-        if (appKtRe.test(p) && !/safeDrawing|safeContent|systemBars|windowInsetsPadding/.test(content)) {
-          warnings.push('V "' + p + '" chybí .windowInsetsPadding(WindowInsets.safeDrawing) pro Edge-to-Edge zobrazení.');
-        }
-        if (p.endsWith(".kt") && nestedMapRe.test(content)) {
-          warnings.push('V "' + p + '" je vnořený zápis Map přímo za znakem zobáčku (použij kotlin.collections.Map).');
-        }
-      }
-
-      if (detectedFullPkg) {
-        const parts = detectedFullPkg.split(".");
-        if (detectedFullPkg.indexOf("cz.mares.taxi.user") === 0) detectedPkgSeg = "taxiuser";
-        else if (!isLt(parts.length, 3)) detectedPkgSeg = parts[2];
-        else detectedPkgSeg = parts[parts.length - 1];
-      }
-
-      if (rootProjName && detectedPkgSeg) {
-        const rTrim = rootProjName.trim();
-        if (/pm$/i.test(rTrim) && !/pm$/i.test(detectedPkgSeg) && canonKey(rTrim) !== canonKey(detectedPkgSeg)) {
-          errors.push('Kolize v settings.gradle.kts: rootProject.name = "' + rTrim + '" má příponu PM, ale balíček je "' + detectedFullPkg + '" (sjednoť na "' + detectedPkgSeg + '").');
-        } else if (canonKey(rTrim) !== canonKey(detectedPkgSeg)) {
-          warnings.push('Vnitřní neshoda: settings.gradle.kts má rootProject.name = "' + rTrim + '", zatímco balíček je "' + detectedFullPkg + '".');
-        }
-      }
-
-      const hasKt = paths.some(function(x) { return x.endsWith(".kt") || x.endsWith(".kts"); });
-      const hasPy = paths.some(function(x) { return x.endsWith(".py") || x === "requirements.txt"; });
-      if (hasPy && !hasKt) {
-        ["main.py", "requirements.txt"].forEach(function(wp) {
-          if ((wp in map) && !/STAVITEL_WIN_APP\s*:/.test(String(map[wp] || ""))) {
-            warnings.push('Ve Windows 11 souboru "' + wp + '" chybí hlavička "# STAVITEL_WIN_APP: NazevProjektu".');
-          }
-        });
-      }
-
-      return { empty: false, fileCount: paths.length, errors: errors, warnings: warnings };
-    }
-
-    window.evaluateStavitelPreflight = evaluatePreflight;
-
-    function renderPreflightBox() {
-      let box = document.getElementById("preflightReportBox");
-      if (!box) {
-        const fl = document.getElementById("fileList");
-        const panel = fl ? fl.parentElement : null;
-        if (!panel) return;
-        box = document.createElement("div");
-        box.id = "preflightReportBox";
-        panel.appendChild(box);
-      }
-      const rep = evaluatePreflight();
-      if (rep.empty) {
-        box.className = "hidden";
-        box.innerHTML = "";
-        return;
-      }
-      box.innerHTML = "";
-      if (rep.errors.length !== 0) {
-        box.className = "pf-err";
-        const hdr = document.createElement("div");
-        hdr.style.fontWeight = "700";
-        hdr.textContent = "❌ Předletová kontrola kódu odhalila chybu (" + rep.errors.length + "):";
-        box.appendChild(hdr);
-        const ul = document.createElement("ul");
-        rep.errors.concat(rep.warnings.map(function(w) { return "⚠️ " + w; })).forEach(function(it) {
-          const li = document.createElement("li"); li.textContent = it; ul.appendChild(li);
-        });
-        box.appendChild(ul);
-      } else if (rep.warnings.length !== 0) {
-        box.className = "pf-warn";
-        const hdr = document.createElement("div");
-        hdr.style.fontWeight = "700";
-        hdr.textContent = "⚠️ Předletová kontrola – upozornění (" + rep.warnings.length + "):";
-        box.appendChild(hdr);
-        const ul = document.createElement("ul");
-        rep.warnings.forEach(function(it) {
-          const li = document.createElement("li"); li.textContent = it; ul.appendChild(li);
-        });
-        box.appendChild(ul);
-      } else {
-        box.className = "pf-ok";
-        box.textContent = "🛡️ Předletová kontrola v pořádku (" + rep.fileCount + " souborů bez vnitřních kolizí a zakázaných zápisů).";
-      }
-    }
-
-    window.renderStavitelPreflightBox = renderPreflightBox;
-
-    const origPaste = window.__prePreflightHandlePaste || window.handlePasteInput;
-    if (typeof origPaste === "function") {
-      window.__prePreflightHandlePaste = origPaste;
-      window.handlePasteInput = async function() {
-        const rawEl = document.getElementById("rawInput");
-        const raw = rawEl ? String(rawEl.value || "") : "";
-        if (!raw.trim()) return await origPaste.apply(this, arguments);
-
-        if (raw.indexOf(M_RUN_O) !== -1 && raw.indexOf(M_RUN_C) === -1) {
-          window.__stavitelUnclosedPasteMsg = "Vložený skript STAVITEL_RUN nemá na konci značku END_RUN — nelze ho spustit.";
-          renderPreflightBox();
-          if (lastUnclosedSig !== "R" + raw.length && typeof window.log === "function") {
-            lastUnclosedSig = "R" + raw.length;
-            window.log("❌ " + window.__stavitelUnclosedPasteMsg, "err");
-          }
-          return;
-        }
-        if (raw.indexOf(M_PAT_O) !== -1 && raw.indexOf(M_PAT_C) === -1) {
-          window.__stavitelUnclosedPasteMsg = "Vložená záplata STAVITEL_PATCH nemá na konci značku END_PATCH.";
-          renderPreflightBox();
-          return;
-        }
-        window.__stavitelUnclosedPasteMsg = "";
-        lastUnclosedSig = "";
-
-        if (raw.indexOf(M_FIL_O) !== -1) {
-          const hRe = new RegExp(EQ3 + "FILE:\\s*([^\\r\\n=]+)" + EQ3, "g");
-          const hdrs = [];
-          let hm;
-          while ((hm = hRe.exec(raw)) !== null) {
-            hdrs.push({ path: hm[1].trim().replace(/^\/+/, ""), startIdx: hm.index + hm[0].length });
-          }
-          const trunc = [];
-          for (let i = 0; i !== hdrs.length; i++) {
-            const endPos = (i + 1 !== hdrs.length) ? hdrs[i + 1].startIdx : raw.length;
-            if (raw.slice(hdrs[i].startIdx, endPos).indexOf(M_FIL_C) === -1) trunc.push(hdrs[i].path);
-          }
-          if (trunc.length !== 0) {
-            trunc.forEach(function(tp) {
-              if (!window.__stavitelTruncatedFiles.includes(tp)) window.__stavitelTruncatedFiles.push(tp);
-              if (typeof window.log === "function") {
-                window.log('❌ NEÚPLNÝ VÝPIS: Soubor "' + tp + '" nemá značku END_FILE a nebyl načten!', "err");
-              }
-            });
-            if (trunc.length === hdrs.length) {
-              if (rawEl) rawEl.value = "";
-              renderPreflightBox();
-              return;
-            }
-          }
-        }
-        const r = await origPaste.apply(this, arguments);
-        renderPreflightBox();
-        return r;
-      };
-    }
-
-    ["renderFileList", "clearFiles", "resetFormAfterSuccess"].forEach(function(fnName) {
-      const key = "__prePf_" + fnName;
-      const orig = window[key] || window[fnName];
-      if (typeof orig === "function") {
-        window[key] = orig;
-        window[fnName] = function() {
-          if (fnName !== "renderFileList") {
-            window.__stavitelTruncatedFiles = [];
-            window.__stavitelUnclosedPasteMsg = "";
-          }
-          const r = orig.apply(this, arguments);
-          renderPreflightBox();
-          return r;
-        };
-      }
-    });
-
-    function checkBeforePush() {
-      const cnt = (typeof stagedFiles !== "undefined" && stagedFiles) ? Object.keys(stagedFiles).length : 0;
-      if (cnt === 0 && (!window.__stavitelTruncatedFiles || window.__stavitelTruncatedFiles.length === 0)) return true;
-      const rep = evaluatePreflight();
-      if (rep.errors.length !== 0) {
-        const ok = window.confirm("❌ PŘEDLETOVÁ KONTROLA ODHALILA CHYBU:" + NL + NL + "• " + rep.errors.join(NL + "• ") + NL + NL + "Chceš přesto pokračovat v odeslání na GitHub?");
-        if (!ok && typeof window.log === "function") window.log("🛑 Odeslání zastaveno předletovou kontrolou.", "warn");
-        return ok;
-      }
-      return true;
-    }
-
-    ["runFullPipeline", "pushToGitHubOnly"].forEach(function(fnName) {
-      const key = "__prePfPush_" + fnName;
-      const orig = window[key] || window[fnName];
-      if (typeof orig === "function") {
-        window[key] = orig;
-        window[fnName] = async function() {
-          if (!checkBeforePush()) return;
-          return await orig.apply(this, arguments);
-        };
-      }
-    });
-
-    // 3. Doktor buildů: 🩺 Výtah chyby posledního buildu (<projekt>)
-    function extractRelevantErrorLines(rawLogText) {
-      if (!rawLogText) return [];
-      const rawLines = String(rawLogText).split(NL).map(function(l) {
-        return String(l || "").replace(/\x1b\[[0-9;]*m/g, "").replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+/, "").replace(/\r$/, "");
-      });
-      const errRe = new RegExp("(?:^e:\\s*file:|^e:\\s+|FAILURE:\\s*Build failed|\\*\\s*What went wrong:|Execution failed for task|Unresolved reference|Android resource linking failed|AAPT:\\s*error|\\berror:\\s+|ARCHIVE FAILED|EXPORT FAILED|ITMS-\\d+|Traceback \\(most recent call last\\)|ModuleNotFoundError:|ImportError:|SyntaxError:|HttpError\\s+\\d+|" + "#" + "#\\[error\\]|❌|\\bCHYBA:)", "i");
-      const ignRe = /(?:Node\.js 20 actions are deprecated|FORCE_JAVASCRIPT_ACTIONS_TO_NODE24)/i;
-      const hits = [];
-      for (let i = 0; i !== rawLines.length; i++) {
-        const s = rawLines[i].trim();
-        if (s && !ignRe.test(s) && errRe.test(s)) hits.push(i);
-      }
-      const picked = new Set();
-      for (let h = 0; h !== hits.length; h++) {
-        const from = Math.max(0, hits[h] - 1);
-        const to = Math.min(rawLines.length - 1, hits[h] + 6);
-        for (let k = from; !isLt(to, k); k++) {
-          const c = rawLines[k].trimEnd();
-          if (c.trim() && !ignRe.test(c)) picked.add(k);
-        }
-        if (!isLt(picked.size, 65)) break;
-      }
-      if (isLt(picked.size, 10)) {
-        for (let k = Math.max(0, rawLines.length - 35); k !== rawLines.length; k++) {
-          const c = rawLines[k].trimEnd();
-          if (c.trim() && !ignRe.test(c)) picked.add(k);
-        }
-      }
-      return Array.from(picked).sort(function(a, b) { return a - b; }).slice(0, 65).map(function(idx) { return rawLines[idx].trimEnd(); });
-    }
-
-    async function fetchJobLogText(own, tk, repo, runId, job, failedSteps) {
-      try {
-        const rj = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/jobs/" + job.id + "/logs", { headers: { "Authorization": "Bearer " + tk } });
-        if (rj.ok) return await rj.text();
-      } catch (_) {}
-      if (typeof JSZip !== "undefined") {
-        try {
-          const rr = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + runId + "/logs", { headers: { "Authorization": "Bearer " + tk } });
-          if (rr.ok) {
-            const zip = await JSZip.loadAsync(await rr.arrayBuffer());
-            const names = Object.keys(zip.files).filter(function(n) { return !zip.files[n].dir && n.toLowerCase().endsWith(".txt"); });
-            const nums = failedSteps.map(function(s) { return String(s.number) + "_"; });
-            const match = names.find(function(n) { return n.indexOf(job.name) !== -1 && nums.some(function(sn) { return n.indexOf(sn) !== -1; }); }) ||
-                          names.find(function(n) { return nums.some(function(sn) { return n.indexOf(SL + sn) !== -1 || n.indexOf(sn) === 0; }); }) ||
-                          names.find(function(n) { return n.toLowerCase().indexOf(job.name.toLowerCase().slice(0, 12)) !== -1; });
-            if (match) return await zip.files[match].async("string");
-          }
-        } catch (_) {}
-      }
-      return "";
-    }
-
-    function openDoctorModal(titleTxt, bodyTxt, ghUrl, prevFail, onPrev) {
-      const old = document.getElementById("stavitelDoctorModal");
-      if (old) old.remove();
-      const ov = document.createElement("div");
-      ov.id = "stavitelDoctorModal";
-      ov.style.cssText = "position:fixed;inset:0;z-index:999999;background:rgba(2,6,23,0.84);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;";
-      const card = document.createElement("div");
-      card.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:16px;max-width:780px;width:100%;max-height:90vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,0.7);color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,sans-serif;";
-      const hdr = document.createElement("div");
-      hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;";
-      const h3 = document.createElement("div");
-      h3.textContent = titleTxt;
-      h3.style.cssText = "font-size:17px;font-weight:700;color:#f8fafc;";
-      const btnX = document.createElement("button");
-      btnX.type = "button"; btnX.textContent = "✖ Zavřít";
-      btnX.style.cssText = "padding:7px 12px;border-radius:9px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-size:12.5px;font-weight:600;cursor:pointer;";
-      btnX.onclick = function() { ov.remove(); };
-      hdr.appendChild(h3); hdr.appendChild(btnX); card.appendChild(hdr);
-      const pre = document.createElement("pre");
-      pre.textContent = bodyTxt;
-      pre.style.cssText = "background:#090d16;border:1px solid #334155;border-radius:10px;padding:13px;color:#e2e8f0;font-family:Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;max-height:58vh;white-space:pre-wrap;word-break:break-word;margin:0 0 14px 0;";
-      card.appendChild(pre);
-      const act = document.createElement("div");
-      act.style.cssText = "display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-end;";
-      if (prevFail && typeof onPrev === "function") {
-        const pb = document.createElement("button");
-        pb.type = "button"; pb.textContent = "🔎 Starší spadlý build #" + prevFail.run_number;
-        pb.style.cssText = "padding:10px 14px;border-radius:10px;border:1px solid #f59e0b;background:rgba(245,158,11,0.18);color:#fde68a;font-size:13px;font-weight:600;cursor:pointer;";
-        pb.onclick = function() { ov.remove(); onPrev(prevFail); };
-        act.appendChild(pb);
-      }
-      if (ghUrl) {
-        const lnk = document.createElement("a");
-        lnk.href = ghUrl; lnk.target = "_blank"; lnk.rel = "noopener"; lnk.textContent = "🔗 Otevřít krok na GitHubu";
-        lnk.style.cssText = "padding:10px 14px;border-radius:10px;border:1px solid #475569;background:#1e293b;color:#93c5fd;font-size:13px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;";
-        act.appendChild(lnk);
-      }
-      const cp = document.createElement("button");
-      cp.type = "button"; cp.textContent = "📋 Zkopírovat výtah pro AI";
-      cp.style.cssText = "padding:10px 15px;border-radius:10px;border:1px solid #10b981;background:rgba(16,185,129,0.24);color:#ecfdf5;font-size:13px;font-weight:700;cursor:pointer;";
-      cp.onclick = async function() {
-        try { await navigator.clipboard.writeText(bodyTxt); cp.textContent = "✅ Zkopírováno!"; }
-        catch (_) { cp.textContent = "⚠️ Označ text ručně"; }
-      };
-      act.appendChild(cp); card.appendChild(act); ov.appendChild(card); document.body.appendChild(ov);
-    }
-
-    function updateDoctorBtnLabel() {
-      const btn = document.getElementById("btnDiagnoseBuildError");
-      if (!btn || btn.disabled) return;
-      const repo = getSelectedRepoClean();
-      btn.textContent = repo ? ("🩺 Výtah chyby posledního buildu (" + repo + ")") : "🩺 Výtah chyby posledního buildu";
-    }
-
-    window.diagnoseLatestBuildError = async function(forcedRun) {
-      const own = String(localStorage.getItem("stavitel_gh_user") || (document.getElementById("ghUsername") && document.getElementById("ghUsername").value) || "drozkar-glitch").trim();
-      const tk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
-      if (!own || !tk) { alert("Nejprve vyplň a ulož své GitHub jméno a token."); return; }
-      const repo = getSelectedRepoClean();
-      if (!repo) { alert("Nejprve v Kroku 1 vyber projekt z roletky."); return; }
-      const btn = document.getElementById("btnDiagnoseBuildError");
-      if (btn) { btn.disabled = true; btn.style.opacity = "0.7"; btn.textContent = "⏳ Analyzuji poslední build (" + repo + ")..."; }
-      try {
-        let targetRun = forcedRun || null;
-        let note = "";
-        if (!targetRun) {
-          const rRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs?per_page=15&_cb=" + Date.now(), tk);
-          if (!rRes.ok) throw new Error("Nelze načíst GitHub Actions (HTTP " + rRes.status + ").");
-          const runs = (await rRes.json()).workflow_runs || [];
-          if (runs.length === 0) { alert('V projektu "' + repo + '" zatím neproběhl žádný build.'); return; }
-          const latest = runs[0];
-          const failed = runs.filter(function(r) { return r.conclusion === "failure" || r.conclusion === "timed_out" || r.conclusion === "startup_failure" || r.conclusion === "cancelled"; });
-          if (latest.status === "in_progress" || latest.status === "queued") {
-            const ljRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + latest.id + "/jobs?per_page=20&_cb=" + Date.now(), tk);
-            const lj = ljRes.ok ? ((await ljRes.json()).jobs || []) : [];
-            if (lj.some(function(j) { return j.conclusion === "failure" || j.conclusion === "timed_out"; })) {
-              targetRun = latest; note = "⚡ Build #" + latest.run_number + " ještě dobíhá, ale větev už spadla:";
-            } else if (failed.length !== 0) {
-              targetRun = failed[0]; note = "ℹ️ Právě běží build #" + latest.run_number + ". Níže je poslední spadlý build #" + targetRun.run_number + ":";
-            } else {
-              openDoctorModal("⏳ Build #" + latest.run_number + " právě běží", "Aktuální build probíhá bez chyby a žádný starší pád nebyl nalezen.", latest.html_url, null, null);
-              return;
-            }
-          } else if (latest.conclusion === "success") {
-            openDoctorModal("🟢 Poslední build (" + repo + ") je ZELENÝ", "Poslední build #" + latest.run_number + " (" + latest.name + ") skončil úspěšně (SUCCESS).", latest.html_url, failed[0] || null, function(p) { window.diagnoseLatestBuildError(p); });
-            return;
-          } else {
-            targetRun = failed[0] || latest;
-          }
-        }
-        const jRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + targetRun.id + "/jobs?per_page=30&_cb=" + Date.now(), tk);
-        if (!jRes.ok) throw new Error("Nelze načíst joby buildu (HTTP " + jRes.status + ").");
-        const allJobs = (await jRes.json()).jobs || [];
-        const badJobs = allJobs.filter(function(j) { return j.conclusion === "failure" || j.conclusion === "timed_out" || j.conclusion === "cancelled"; });
-        const jobsToScan = badJobs.length !== 0 ? badJobs : allJobs;
-        const lines = [];
-        if (note) lines.push(note, "");
-        lines.push("VÝTAH CHYBY BUILDU PROJEKTU: " + repo);
-        lines.push("Workflow: " + (targetRun.name || "Build") + " (#" + targetRun.run_number + ") | Stav: " + (targetRun.conclusion || targetRun.status));
-        lines.push("Odkaz: " + targetRun.html_url);
-        let firstUrl = targetRun.html_url;
-
-        for (let i = 0; i !== jobsToScan.length; i++) {
-          const jb = jobsToScan[i];
-          if (jb.html_url && firstUrl === targetRun.html_url) firstUrl = jb.html_url;
-          const fSteps = (jb.steps || []).filter(function(s) { return s.conclusion === "failure" || s.conclusion === "timed_out"; });
-          lines.push("", "SPADLÝ JOB: " + jb.name);
-          lines.push("Spadlý krok: " + (fSteps.length !== 0 ? fSteps.map(function(s) { return "#" + s.number + " " + s.name; }).join(", ") : "(neurčený krok)"));
-          try {
-            const aRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/check-runs/" + jb.id + "/annotations?_cb=" + Date.now(), tk);
-            if (aRes.ok) {
-              const anns = ((await aRes.json()) || []).filter(function(a) { return !/Node\.js 20 actions are deprecated/i.test(String(a.message || "")); });
-              anns.slice(0, 12).forEach(function(a) {
-                const loc = a.path && a.path !== ".github" ? (" [" + a.path + (a.start_line ? ":" + a.start_line : "") + "]") : "";
-                lines.push("  • (" + (a.annotation_level || "error") + ")" + loc + " " + String(a.message || "").trim());
-              });
-            }
-          } catch (_) {}
-          const rawLog = await fetchJobLogText(own, tk, repo, targetRun.id, jb, fSteps);
-          if (rawLog) {
-            lines.push("Chybové řádky z logu:");
-            extractRelevantErrorLines(rawLog).forEach(function(ln) { lines.push("  " + ln); });
-          }
-        }
-        const report = lines.join(NL);
-        try { await navigator.clipboard.writeText(report); } catch (_) {}
-        if (typeof window.log === "function") window.log("🩺 Výtah chyby #" + targetRun.run_number + " (" + repo + ") zkopírován do schránky.", "warn");
-        openDoctorModal("🩺 Výtah chyby buildu #" + targetRun.run_number + " (" + repo + ")", report, firstUrl, null, null);
-      } catch (err) {
-        if (typeof window.log === "function") window.log("❌ Chyba čtení logu: " + err.message, "err");
-        else alert("Chyba čtení logu: " + err.message);
-      } finally {
-        if (btn) { btn.disabled = false; btn.style.opacity = "1"; }
-        updateDoctorBtnLabel();
-      }
-    };
-
-    function mountDoctorButton() {
-      const checkBtn = document.getElementById("btnCheckStoresStatus");
-      const zipBot = document.getElementById("btnDownloadStavitelZipBottom");
-      const container = (checkBtn && checkBtn.parentElement) || (zipBot && zipBot.parentElement) || Array.from(document.querySelectorAll(".tools-buttons"))[1];
-      if (!container) return;
-      container.style.flexWrap = "wrap";
-      let btn = document.getElementById("btnDiagnoseBuildError");
-      if (!btn) {
-        btn = document.createElement("button");
-        btn.id = "btnDiagnoseBuildError";
-        btn.type = "button";
-        btn.className = "btn-secondary";
-        if (checkBtn) container.insertBefore(btn, checkBtn);
-        else container.appendChild(btn);
-      }
-      btn.style.cssText = "flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:2px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.55);color:#fef3c7;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;";
-      btn.disabled = false;
-      btn.onclick = function() { window.diagnoseLatestBuildError(); };
-      updateDoctorBtnLabel();
-    }
-
-    const projSel = document.getElementById("projectSelect");
-    if (projSel && !projSel.__preflightDoctorBound) {
-      projSel.__preflightDoctorBound = true;
-      projSel.addEventListener("change", function() { updateDoctorBtnLabel(); renderPreflightBox(); });
-      new MutationObserver(updateDoctorBtnLabel).observe(projSel, { childList: true });
-    }
-    mountDoctorButton();
-    renderPreflightBox();
-    setTimeout(function() { mountDoctorButton(); renderPreflightBox(); }, 350);
-  })();
-</script>
 <script id="longFileAssemblerScript">
 /* === STAVITEL_LONG_FILE_ASSEMBLER_V1 === */
 (function installLongFileAssemblerV1() {
@@ -8461,6 +7853,1955 @@ jobs:
     installStylesAndLabels();
     loadPersistedEntries();
     setTimeout(function() { installStylesAndLabels(); renderAssemblerPanel(); }, 400);
+  })();
+</script>
+<script id="preflightAndLogDoctorScript">
+/* STAVITEL_PREFLIGHT_AND_DOCTOR_V2 */
+(function installPreflightAndLogDoctorV2() {
+    const LT = String.fromCharCode(60);
+    const GT = String.fromCharCode(62);
+    const SL = String.fromCharCode(47);
+    const NL = String.fromCharCode(10);
+    const EQ3 = "=".repeat(3);
+
+    function isLt(a, b) {
+      return String(a - b).charAt(0) === "-";
+    }
+
+    function patchWinYamlWithSha256(rawYaml) {
+      if (typeof rawYaml !== "string" || !rawYaml || rawYaml.indexOf("SHA256SUMS.txt") !== -1) {
+        return rawYaml;
+      }
+      const s1 = "          import os, sys, re, glob, json, uuid, shutil, zipfile, subprocess, urllib.request, urllib.parse";
+      const r1 = "          import os, sys, re, glob, json, uuid, shutil, zipfile, hashlib, subprocess, urllib.request, urllib.parse";
+      const s2 = "          print('Hotovo EXE:', final_exe, os.path.getsize(final_exe), 'B')";
+      const r2 = [
+        "          exe_size = os.path.getsize(final_exe)",
+        "          h256 = hashlib.sha256()",
+        "          with open(final_exe, 'rb') as hf:",
+        "              for ch in iter(lambda: hf.read(1048576), b''): h256.update(ch)",
+        "          exe_sha256 = h256.hexdigest()",
+        "          sums_file = os.path.join('out_exe', 'SHA256SUMS.txt')",
+        "          open(sums_file, 'w', encoding='utf-8').write(f'{exe_sha256}  {final_name}' + chr(10))",
+        "          ver_file = os.path.join('out_exe', 'version.json')",
+        "          ver_obj = {'app_name': app_name, 'version': app_ver, 'build_number': build_num, 'full_version': f'{app_ver}.{build_num}', 'pkg_type': pkg_type, 'exe_name': final_name, 'size_bytes': exe_size, 'sha256': exe_sha256, 'download_url': ''}",
+        "          open(ver_file, 'w', encoding='utf-8').write(json.dumps(ver_obj, indent=2, ensure_ascii=False) + chr(10))",
+        "          print('Hotovo EXE:', final_exe, exe_size, 'B | SHA256:', exe_sha256)"
+      ].join(NL);
+      const s3 = "              meta = json.dumps({'exe_name': final_name, 'pkg_type': pkg_type, 'version': f'{app_ver}.{build_num}'})";
+      const r3 = "              meta = json.dumps({'exe_name': final_name, 'pkg_type': pkg_type, 'version': f'{app_ver}.{build_num}', 'sha256': exe_sha256, 'size_bytes': exe_size})";
+      const s4 = "              print('Publikovano v Release exe-latest:', up.get('browser_download_url', ''))";
+      const r4 = [
+        "              dl_url = up.get('browser_download_url', '')",
+        "              print('Publikovano v Release exe-latest:', dl_url)",
+        "              rid_v = rel['id']",
+        "              ver_obj['download_url'] = dl_url",
+        "              ver_b = (json.dumps(ver_obj, indent=2, ensure_ascii=False) + chr(10)).encode('utf-8')",
+        "              open(ver_file, 'wb').write(ver_b)",
+        "              gh_api(f'https://uploads.github.com/repos/{repo_full}/releases/{rid_v}/assets?name=version.json', method='POST', data=ver_b, ctype='application/json')",
+        "              with open(sums_file, 'rb') as sf:",
+        "                  gh_api(f'https://uploads.github.com/repos/{repo_full}/releases/{rid_v}/assets?name=SHA256SUMS.txt', method='POST', data=sf.read(), ctype='text/plain; charset=utf-8')"
+      ].join(NL);
+      const s5 = "          path: out_exe/*.exe";
+      const r5 = [
+        "          path: |",
+        "            out_exe/*.exe",
+        "            out_exe/version.json",
+        "            out_exe/SHA256SUMS.txt"
+      ].join(NL);
+      return rawYaml.split(s1).join(r1).split(s2).join(r2).split(s3).join(r3).split(s4).join(r4).split(s5).join(r5);
+    }
+
+    window.__patchWinYamlWithSha256 = patchWinYamlWithSha256;
+    const baseWinYamlFn = window.__preDoctorWinYamlFn || window.buildWindowsExeWorkflowYaml;
+    if (typeof baseWinYamlFn === "function") {
+      window.__preDoctorWinYamlFn = baseWinYamlFn;
+      window.buildWindowsExeWorkflowYaml = function() {
+        return patchWinYamlWithSha256(baseWinYamlFn.apply(this, arguments));
+      };
+    }
+
+    const M_RUN_O = EQ3 + "STAVITEL_RUN" + EQ3;
+    const M_RUN_C = EQ3 + "END_RUN" + EQ3;
+    const M_PAT_O = EQ3 + "STAVITEL_PATCH" + EQ3;
+    const M_PAT_C = EQ3 + "END_PATCH" + EQ3;
+    const M_FIL_O = EQ3 + "FILE:";
+    const M_FIL_C = EQ3 + "END_FILE" + EQ3;
+
+    window.__stavitelTruncatedFiles = window.__stavitelTruncatedFiles || [];
+    window.__stavitelUnclosedPasteMsg = window.__stavitelUnclosedPasteMsg || "";
+    let lastUnclosedSig = "";
+
+    let cssEl = document.getElementById("stavitelPreflightDoctorCss");
+    if (!cssEl) {
+      cssEl = document.createElement("style");
+      cssEl.id = "stavitelPreflightDoctorCss";
+      document.head.appendChild(cssEl);
+    }
+    cssEl.textContent = [
+      "html body div.tools-buttons " + GT + " #btnDiagnoseBuildError, html body div.tools-buttons " + GT + " #btnOpenAgp9Migrator { flex: 1 1 100% !important; grid-column: 1 " + SL + " -1 !important; width: 100% !important; min-height: 44px !important; box-sizing: border-box !important; }",
+      "#preflightReportBox { margin-top: 10px; padding: 9px 12px; border-radius: 8px; font-size: 12.5px; line-height: 1.45; }",
+      "#preflightReportBox.pf-ok { background: rgba(16, 185, 129, 0.10); border: 1px solid rgba(16, 185, 129, 0.32); color: #6ee7b7; }",
+      "#preflightReportBox.pf-warn { background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.42); color: #fde68a; }",
+      "#preflightReportBox.pf-err { background: rgba(239, 68, 68, 0.14); border: 1px solid rgba(239, 68, 68, 0.50); color: #fecaca; }",
+      "#preflightReportBox ul { margin: 5px 0 0 18px; padding: 0; }",
+      "#preflightReportBox li { margin-bottom: 3px; }"
+    ].join(NL);
+
+    const KNOWN_EQUIV = {
+      "radiopm": "humorradio",
+      "humorradio": "humorradio",
+      "neonovekostky": "tetrisek",
+      "tetrisek": "tetrisek",
+      "taxiuser": "taximaresuser",
+      "taximaresuser": "taximaresuser"
+    };
+
+    function cleanNorm(s) {
+      if (!s) return "";
+      return String(s).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]/g, "");
+    }
+
+    function canonKey(s) {
+      const n = cleanNorm(s);
+      if (!n) return "";
+      if (KNOWN_EQUIV[n]) return KNOWN_EQUIV[n];
+      if (typeof projectAliases !== "undefined" && projectAliases && projectAliases[n]) {
+        return cleanNorm(projectAliases[n]);
+      }
+      return n;
+    }
+
+    function getSelectedRepoClean() {
+      const sel = document.getElementById("projectSelect");
+      if (!sel) return "";
+      const v = String(sel.value || "").trim();
+      if (!v || v === "__NEW__" || /^(stavitelaplikaci|ios-keys|stavitelpm)$/i.test(v)) return "";
+      return v;
+    }
+
+    function evaluatePreflight(filesMap) {
+      const map = filesMap || (typeof stagedFiles !== "undefined" ? stagedFiles : {}) || {};
+      const paths = Object.keys(map);
+      const errors = [];
+      const warnings = [];
+
+      if (window.__stavitelUnclosedPasteMsg) errors.push(window.__stavitelUnclosedPasteMsg);
+
+      if (Array.isArray(window.__stavitelTruncatedFiles) && window.__stavitelTruncatedFiles.length !== 0) {
+        window.__stavitelTruncatedFiles = window.__stavitelTruncatedFiles.filter(function(p) { return !(p in map); });
+        window.__stavitelTruncatedFiles.forEach(function(p) {
+          errors.push('Soubor "' + p + '" nebyl při vložení ukončen značkou END_FILE (uříznutý výpis) a chybí v paměti.');
+        });
+      }
+
+      if (paths.length === 0 && errors.length === 0) {
+        return { empty: true, fileCount: 0, errors: errors, warnings: warnings };
+      }
+
+      let rootProjName = "";
+      let detectedFullPkg = "";
+      let detectedPkgSeg = "";
+      const drawLauncherRe = new RegExp("(^|" + SL + ")res" + SL + "drawable" + SL + "ic_launcher(_round)?\\.xml$", "i");
+      const adaptiveIconRe = new RegExp(LT + "\\s*adaptive-icon\\b", "i");
+      const appNameXmlRe = new RegExp(LT + "string\\s+name=[\"']app_name[\"'][^" + GT + "]*" + GT + "([\\s\\S]*?)" + LT + SL + "string" + GT, "i");
+      const appKtRe = new RegExp("(^|" + SL + ")App\\.kt$");
+      const nestedMapRe = new RegExp(LT + "\\s*Map\\s*" + LT);
+
+      // Prioritní detekce balíčku z androidApp/build.gradle.kts (Varianta 2)
+      if (map["androidApp/build.gradle.kts"]) {
+        const mAnd = String(map["androidApp/build.gradle.kts"]).match(/(?:applicationId|namespace)\s*=\s*["']([a-zA-Z0-9_.]+)["']/);
+        if (mAnd && mAnd[1] && mAnd[1].indexOf("$") === -1) {
+          detectedFullPkg = mAnd[1].trim().replace(/\.shared$/i, "");
+        }
+      }
+
+      const isVariant2 = Boolean(
+        map["androidApp/build.gradle.kts"] ||
+        (map["composeApp/build.gradle.kts"] && String(map["composeApp/build.gradle.kts"]).indexOf("com.android.kotlin.multiplatform.library") !== -1)
+      );
+
+      if (isVariant2) {
+        if (map["composeApp/src/androidMain/AndroidManifest.xml"]) {
+          errors.push("Kolize Varianty 2: V paměti je zároveň Varianta 2 (:androidApp) i starý composeApp/src/androidMain/AndroidManifest.xml (patří do androidApp/src/main/).");
+        }
+        const dupMainAct = paths.find(function(x) { return x.indexOf("composeApp/src/androidMain/") === 0 && x.slice(-16) === "/MainActivity.kt"; });
+        if (dupMainAct && paths.some(function(x) { return x.indexOf("androidApp/src/main/") === 0 && x.slice(-16) === "/MainActivity.kt"; })) {
+          errors.push('Duplicitní MainActivity.kt: je v androidApp/src/main/ i ve starém "' + dupMainAct + '".');
+        }
+      }
+
+      if (map["build.gradle.kts"] && map["composeApp/build.gradle.kts"]) {
+        const rootTxt = String(map["build.gradle.kts"]);
+        const compTxt = String(map["composeApp/build.gradle.kts"]);
+        if (/com\.android\.application["']?\)\s*version\s*["']9\./.test(rootTxt) &&
+            compTxt.indexOf("com.android.application") !== -1 &&
+            compTxt.indexOf("multiplatform") !== -1) {
+          errors.push("AGP 9.0+ nedovoluje kombinovat com.android.application a kotlin.multiplatform v composeApp/build.gradle.kts — použij dvoumodulovou Variantu 2 (:composeApp + :androidApp).");
+        }
+      }
+
+      for (let i = 0; isLt(i, paths.length); i++) {
+        const p = paths[i];
+        const content = String(map[p] || "");
+
+        if (p === "settings.gradle.kts") {
+          const mRoot = content.match(/rootProject\.name\s*=\s*["']([^"']+)["']/);
+          if (mRoot && mRoot[1]) rootProjName = mRoot[1].trim();
+        }
+        if (!detectedFullPkg && (p.endsWith("build.gradle.kts") || p === "iosApp/project.yml")) {
+          const mId = content.match(/(?:applicationId|namespace)\s*=\s*["']([a-zA-Z0-9_.]+)["']/);
+          const mIos = content.match(/PRODUCT_BUNDLE_IDENTIFIER:\s*["']?([a-zA-Z0-9_.]+)["']?/);
+          const cand = ((mId && mId[1]) || (mIos && mIos[1]) || "").trim().replace(/\.shared$/i, "");
+          if (cand && cand.indexOf("$") === -1) detectedFullPkg = cand;
+        }
+        if (!detectedFullPkg && p.endsWith(".kt")) {
+          const mPkg = content.match(/^\s*package\s+(cz\.[a-zA-Z0-9_.]+)/m);
+          if (mPkg && mPkg[1]) detectedFullPkg = mPkg[1].trim().replace(/\.shared$/i, "");
+        }
+
+        if (drawLauncherRe.test(p) && adaptiveIconRe.test(content)) {
+          errors.push('V "' + p + '" je zakázaná značka adaptive-icon (patří výhradně do mipmap-anydpi-v26, v res/drawable/ musí být layer-list).');
+        }
+        if (p.endsWith(".kt") && content.indexOf("CredentialManager") !== -1 && /\bapplicationContext\b/.test(content)) {
+          errors.push('V "' + p + '" se u CredentialManager používá applicationContext místo rozbalené Activity.');
+        }
+        if (p.endsWith(".kt") && content.indexOf("LaunchedEffect") !== -1 && content.indexOf("loadCredentials(") !== -1) {
+          if (/LaunchedEffect\s*\([^)]*\)\s*\{[\s\S]{0,450}?loadCredentials\s*\(/.test(content)) {
+            warnings.push('V "' + p + '" se loadCredentials() spouští automaticky v LaunchedEffect místo po klepnutí na tlačítko.');
+          }
+        }
+        if (p.endsWith("strings.xml")) {
+          const mName = content.match(appNameXmlRe);
+          if (mName && mName[1] && (mName[1].indexOf("\u2013") !== -1 || mName[1].indexOf("\u2014") !== -1 || mName[1].indexOf("--") !== -1)) {
+            warnings.push('V "' + p + '" obsahuje app_name zakázanou pomlčku (– nebo --).');
+          }
+        }
+        if (appKtRe.test(p) && !/safeDrawing|safeContent|systemBars|windowInsetsPadding/.test(content)) {
+          warnings.push('V "' + p + '" chybí .windowInsetsPadding(WindowInsets.safeDrawing) pro Edge-to-Edge zobrazení.');
+        }
+        if (p.endsWith(".kt") && nestedMapRe.test(content)) {
+          warnings.push('V "' + p + '" je vnořený zápis Map přímo za znakem zobáčku (použij kotlin.collections.Map).');
+        }
+      }
+
+      if (detectedFullPkg) {
+        const parts = detectedFullPkg.split(".");
+        if (detectedFullPkg.indexOf("cz.mares.taxi.user") === 0) detectedPkgSeg = "taxiuser";
+        else if (!isLt(parts.length, 3)) detectedPkgSeg = parts[2];
+        else detectedPkgSeg = parts[parts.length - 1];
+      }
+
+      if (rootProjName && detectedPkgSeg) {
+        const rTrim = rootProjName.trim();
+        if (/pm$/i.test(rTrim) && !/pm$/i.test(detectedPkgSeg) && canonKey(rTrim) !== canonKey(detectedPkgSeg)) {
+          errors.push('Kolize v settings.gradle.kts: rootProject.name = "' + rTrim + '" má příponu PM, ale balíček je "' + detectedFullPkg + '" (sjednoť na "' + detectedPkgSeg + '").');
+        } else if (canonKey(rTrim) !== canonKey(detectedPkgSeg)) {
+          warnings.push('Vnitřní neshoda: settings.gradle.kts má rootProject.name = "' + rTrim + '", zatímco balíček je "' + detectedFullPkg + '".');
+        }
+      }
+
+      const hasKt = paths.some(function(x) { return x.endsWith(".kt") || x.endsWith(".kts"); });
+      const hasPy = paths.some(function(x) { return x.endsWith(".py") || x === "requirements.txt"; });
+      if (hasPy && !hasKt) {
+        ["main.py", "requirements.txt"].forEach(function(wp) {
+          if ((wp in map) && !/STAVITEL_WIN_APP\s*:/.test(String(map[wp] || ""))) {
+            warnings.push('Ve Windows 11 souboru "' + wp + '" chybí hlavička "# STAVITEL_WIN_APP: NazevProjektu".');
+          }
+        });
+      }
+
+      return { empty: false, fileCount: paths.length, isVariant2: isVariant2, errors: errors, warnings: warnings };
+    }
+
+    window.evaluateStavitelPreflight = evaluatePreflight;
+
+    function renderPreflightBox() {
+      let box = document.getElementById("preflightReportBox");
+      if (!box) {
+        const fl = document.getElementById("fileList");
+        const panel = fl ? fl.parentElement : null;
+        if (!panel) return;
+        box = document.createElement("div");
+        box.id = "preflightReportBox";
+        panel.appendChild(box);
+      }
+      const rep = evaluatePreflight();
+      if (rep.empty) {
+        box.className = "hidden";
+        box.innerHTML = "";
+        return;
+      }
+      box.innerHTML = "";
+      if (rep.errors.length !== 0) {
+        box.className = "pf-err";
+        const hdr = document.createElement("div");
+        hdr.style.fontWeight = "700";
+        hdr.textContent = "❌ Předletová kontrola kódu odhalila chybu (" + rep.errors.length + "):";
+        box.appendChild(hdr);
+        const ul = document.createElement("ul");
+        rep.errors.concat(rep.warnings.map(function(w) { return "⚠️ " + w; })).forEach(function(it) {
+          const li = document.createElement("li"); li.textContent = it; ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      } else if (rep.warnings.length !== 0) {
+        box.className = "pf-warn";
+        const hdr = document.createElement("div");
+        hdr.style.fontWeight = "700";
+        hdr.textContent = "⚠️ Předletová kontrola – upozornění (" + rep.warnings.length + "):";
+        box.appendChild(hdr);
+        const ul = document.createElement("ul");
+        rep.warnings.forEach(function(it) {
+          const li = document.createElement("li"); li.textContent = it; ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      } else {
+        box.className = "pf-ok";
+        const archLbl = rep.isVariant2 ? " [KMP Varianta 2 • AGP 9.5]" : "";
+        box.textContent = "🛡️ Předletová kontrola v pořádku (" + rep.fileCount + " souborů bez vnitřních kolizí" + archLbl + ").";
+      }
+    }
+
+    window.renderStavitelPreflightBox = renderPreflightBox;
+
+    const origPaste = window.__prePreflightHandlePaste || window.handlePasteInput;
+    if (typeof origPaste === "function") {
+      window.__prePreflightHandlePaste = origPaste;
+      window.handlePasteInput = async function() {
+        const rawEl = document.getElementById("rawInput");
+        const raw = rawEl ? String(rawEl.value || "") : "";
+        if (!raw.trim()) return await origPaste.apply(this, arguments);
+
+        if (raw.indexOf(M_RUN_O) !== -1 && raw.indexOf(M_RUN_C) === -1) {
+          window.__stavitelUnclosedPasteMsg = "Vložený skript STAVITEL_RUN nemá na konci značku END_RUN — nelze ho spustit.";
+          renderPreflightBox();
+          if (lastUnclosedSig !== "R" + raw.length && typeof window.log === "function") {
+            lastUnclosedSig = "R" + raw.length;
+            window.log("❌ " + window.__stavitelUnclosedPasteMsg, "err");
+          }
+          return;
+        }
+        if (raw.indexOf(M_PAT_O) !== -1 && raw.indexOf(M_PAT_C) === -1) {
+          window.__stavitelUnclosedPasteMsg = "Vložená záplata STAVITEL_PATCH nemá na konci značku END_PATCH.";
+          renderPreflightBox();
+          return;
+        }
+        window.__stavitelUnclosedPasteMsg = "";
+        lastUnclosedSig = "";
+
+        if (raw.indexOf(M_FIL_O) !== -1) {
+          const hRe = new RegExp(EQ3 + "FILE:\\s*([^\\r\\n=]+)" + EQ3, "g");
+          const hdrs = [];
+          let hm;
+          while ((hm = hRe.exec(raw)) !== null) {
+            hdrs.push({ path: hm[1].trim().replace(/^\/+/, ""), startIdx: hm.index + hm[0].length });
+          }
+          const trunc = [];
+          for (let i = 0; isLt(i, hdrs.length); i++) {
+            const endPos = (i + 1 !== hdrs.length) ? hdrs[i + 1].startIdx : raw.length;
+            if (raw.slice(hdrs[i].startIdx, endPos).indexOf(M_FIL_C) === -1) trunc.push(hdrs[i].path);
+          }
+          if (trunc.length !== 0) {
+            trunc.forEach(function(tp) {
+              if (!window.__stavitelTruncatedFiles.includes(tp)) window.__stavitelTruncatedFiles.push(tp);
+              if (typeof window.log === "function") {
+                window.log('❌ NEÚPLNÝ VÝPIS: Soubor "' + tp + '" nemá značku END_FILE a nebyl načten!', "err");
+              }
+            });
+            if (trunc.length === hdrs.length) {
+              if (rawEl) rawEl.value = "";
+              renderPreflightBox();
+              return;
+            }
+          }
+        }
+        const r = await origPaste.apply(this, arguments);
+        renderPreflightBox();
+        return r;
+      };
+    }
+
+    ["renderFileList", "clearFiles", "resetFormAfterSuccess"].forEach(function(fnName) {
+      const key = "__prePf_" + fnName;
+      const orig = window[key] || window[fnName];
+      if (typeof orig === "function") {
+        window[key] = orig;
+        window[fnName] = function() {
+          if (fnName !== "renderFileList") {
+            window.__stavitelTruncatedFiles = [];
+            window.__stavitelUnclosedPasteMsg = "";
+          }
+          const r = orig.apply(this, arguments);
+          renderPreflightBox();
+          return r;
+        };
+      }
+    });
+
+    function checkBeforePush() {
+      const cnt = (typeof stagedFiles !== "undefined" && stagedFiles) ? Object.keys(stagedFiles).length : 0;
+      if (cnt === 0 && (!window.__stavitelTruncatedFiles || window.__stavitelTruncatedFiles.length === 0)) return true;
+      const rep = evaluatePreflight();
+      if (rep.errors.length !== 0) {
+        const ok = window.confirm("❌ PŘEDLETOVÁ KONTROLA ODHALILA CHYBU:" + NL + NL + "• " + rep.errors.join(NL + "• ") + NL + NL + "Chceš přesto pokračovat v odeslání na GitHub?");
+        if (!ok && typeof window.log === "function") window.log("🛑 Odeslání zastaveno předletovou kontrolou.", "warn");
+        return ok;
+      }
+      return true;
+    }
+
+    ["runFullPipeline", "pushToGitHubOnly"].forEach(function(fnName) {
+      const key = "__prePfPush_" + fnName;
+      const orig = window[key] || window[fnName];
+      if (typeof orig === "function") {
+        window[key] = orig;
+        window[fnName] = async function() {
+          if (!checkBeforePush()) return;
+          return await orig.apply(this, arguments);
+        };
+      }
+    });
+
+    function extractRelevantErrorLines(rawLogText) {
+      if (!rawLogText) return [];
+      const rawLines = String(rawLogText).split(NL).map(function(l) {
+        return String(l || "").replace(/\x1b\[[0-9;]*m/g, "").replace(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+/, "").replace(/\r$/, "");
+      });
+      const errRe = new RegExp("(?:^e:\\s*file:|^e:\\s+|FAILURE:\\s*Build failed|\\*\\s*What went wrong:|Execution failed for task|Unresolved reference|Android resource linking failed|AAPT:\\s*error|\\berror:\\s+|ARCHIVE FAILED|EXPORT FAILED|ITMS-\\d+|Traceback \\(most recent call last\\)|ModuleNotFoundError:|ImportError:|SyntaxError:|HttpError\\s+\\d+|" + "#" + "#\\[error\\]|❌|\\bCHYBA:)", "i");
+      const ignRe = /(?:Node\.js 20 actions are deprecated|FORCE_JAVASCRIPT_ACTIONS_TO_NODE24)/i;
+      const hits = [];
+      for (let i = 0; isLt(i, rawLines.length); i++) {
+        const s = rawLines[i].trim();
+        if (s && !ignRe.test(s) && errRe.test(s)) hits.push(i);
+      }
+      const picked = new Set();
+      for (let h = 0; isLt(h, hits.length); h++) {
+        const from = Math.max(0, hits[h] - 1);
+        const to = Math.min(rawLines.length - 1, hits[h] + 6);
+        for (let k = from; !isLt(to, k); k++) {
+          const c = rawLines[k].trimEnd();
+          if (c.trim() && !ignRe.test(c)) picked.add(k);
+        }
+        if (!isLt(picked.size, 65)) break;
+      }
+      if (isLt(picked.size, 10)) {
+        for (let k = Math.max(0, rawLines.length - 35); isLt(k, rawLines.length); k++) {
+          const c = rawLines[k].trimEnd();
+          if (c.trim() && !ignRe.test(c)) picked.add(k);
+        }
+      }
+      return Array.from(picked).sort(function(a, b) { return a - b; }).slice(0, 65).map(function(idx) { return rawLines[idx].trimEnd(); });
+    }
+
+    async function fetchJobLogText(own, tk, repo, runId, job, failedSteps) {
+      try {
+        const rj = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/jobs/" + job.id + "/logs", { headers: { "Authorization": "Bearer " + tk } });
+        if (rj.ok) return await rj.text();
+      } catch (_) {}
+      if (typeof JSZip !== "undefined") {
+        try {
+          const rr = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + runId + "/logs", { headers: { "Authorization": "Bearer " + tk } });
+          if (rr.ok) {
+            const zip = await JSZip.loadAsync(await rr.arrayBuffer());
+            const names = Object.keys(zip.files).filter(function(n) { return !zip.files[n].dir && n.toLowerCase().endsWith(".txt"); });
+            const nums = failedSteps.map(function(s) { return String(s.number) + "_"; });
+            const match = names.find(function(n) { return n.indexOf(job.name) !== -1 && nums.some(function(sn) { return n.indexOf(sn) !== -1; }); }) ||
+                          names.find(function(n) { return nums.some(function(sn) { return n.indexOf(SL + sn) !== -1 || n.indexOf(sn) === 0; }); }) ||
+                          names.find(function(n) { return n.toLowerCase().indexOf(job.name.toLowerCase().slice(0, 12)) !== -1; });
+            if (match) return await zip.files[match].async("string");
+          }
+        } catch (_) {}
+      }
+      return "";
+    }
+
+    function openDoctorModal(titleTxt, bodyTxt, ghUrl, prevFail, onPrev) {
+      const old = document.getElementById("stavitelDoctorModal");
+      if (old) old.remove();
+      const ov = document.createElement("div");
+      ov.id = "stavitelDoctorModal";
+      ov.style.cssText = "position:fixed;inset:0;z-index:999999;background:rgba(2,6,23,0.84);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;";
+      const card = document.createElement("div");
+      card.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:16px;max-width:780px;width:100%;max-height:90vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,0.7);color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,sans-serif;";
+      const hdr = document.createElement("div");
+      hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;";
+      const h3 = document.createElement("div");
+      h3.textContent = titleTxt;
+      h3.style.cssText = "font-size:17px;font-weight:700;color:#f8fafc;";
+      const btnX = document.createElement("button");
+      btnX.type = "button"; btnX.textContent = "✖ Zavřít";
+      btnX.style.cssText = "padding:7px 12px;border-radius:9px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-size:12.5px;font-weight:600;cursor:pointer;";
+      btnX.onclick = function() { ov.remove(); };
+      hdr.appendChild(h3); hdr.appendChild(btnX); card.appendChild(hdr);
+      const pre = document.createElement("pre");
+      pre.textContent = bodyTxt;
+      pre.style.cssText = "background:#090d16;border:1px solid #334155;border-radius:10px;padding:13px;color:#e2e8f0;font-family:Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;max-height:58vh;white-space:pre-wrap;word-break:break-word;margin:0 0 14px 0;";
+      card.appendChild(pre);
+      const act = document.createElement("div");
+      act.style.cssText = "display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-end;";
+      if (prevFail && typeof onPrev === "function") {
+        const pb = document.createElement("button");
+        pb.type = "button"; pb.textContent = "🔎 Starší spadlý build #" + prevFail.run_number;
+        pb.style.cssText = "padding:10px 14px;border-radius:10px;border:1px solid #f59e0b;background:rgba(245,158,11,0.18);color:#fde68a;font-size:13px;font-weight:600;cursor:pointer;";
+        pb.onclick = function() { ov.remove(); onPrev(prevFail); };
+        act.appendChild(pb);
+      }
+      if (ghUrl) {
+        const lnk = document.createElement("a");
+        lnk.href = ghUrl; lnk.target = "_blank"; lnk.rel = "noopener"; lnk.textContent = "🔗 Otevřít krok na GitHubu";
+        lnk.style.cssText = "padding:10px 14px;border-radius:10px;border:1px solid #475569;background:#1e293b;color:#93c5fd;font-size:13px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;";
+        act.appendChild(lnk);
+      }
+      const cp = document.createElement("button");
+      cp.type = "button"; cp.textContent = "📋 Zkopírovat výtah pro AI";
+      cp.style.cssText = "padding:10px 15px;border-radius:10px;border:1px solid #10b981;background:rgba(16,185,129,0.24);color:#ecfdf5;font-size:13px;font-weight:700;cursor:pointer;";
+      cp.onclick = async function() {
+        try { await navigator.clipboard.writeText(bodyTxt); cp.textContent = "✅ Zkopírováno!"; }
+        catch (_) { cp.textContent = "⚠️ Označ text ručně"; }
+      };
+      act.appendChild(cp); card.appendChild(act); ov.appendChild(card); document.body.appendChild(ov);
+    }
+
+    function updateDoctorBtnLabel() {
+      const btn = document.getElementById("btnDiagnoseBuildError");
+      if (!btn || btn.disabled) return;
+      const repo = getSelectedRepoClean();
+      btn.textContent = repo ? ("🩺 Výtah chyby posledního buildu (" + repo + ")") : "🩺 Výtah chyby posledního buildu";
+    }
+
+    window.diagnoseLatestBuildError = async function(forcedRun) {
+      const own = String(localStorage.getItem("stavitel_gh_user") || (document.getElementById("ghUsername") && document.getElementById("ghUsername").value) || "drozkar-glitch").trim();
+      const tk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
+      if (!own || !tk) { alert("Nejprve vyplň a ulož své GitHub jméno a token."); return; }
+      const repo = getSelectedRepoClean();
+      if (!repo) { alert("Nejprve v Kroku 1 vyber projekt z roletky."); return; }
+      const btn = document.getElementById("btnDiagnoseBuildError");
+      if (btn) { btn.disabled = true; btn.style.opacity = "0.7"; btn.textContent = "⏳ Analyzuji poslední build (" + repo + ")..."; }
+      try {
+        let targetRun = forcedRun || null;
+        let note = "";
+        if (!targetRun) {
+          const rRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs?per_page=15&_cb=" + Date.now(), tk);
+          if (!rRes.ok) throw new Error("Nelze načíst GitHub Actions (HTTP " + rRes.status + ").");
+          const runs = (await rRes.json()).workflow_runs || [];
+          if (runs.length === 0) { alert('V projektu "' + repo + '" zatím neproběhl žádný build.'); return; }
+          const latest = runs[0];
+          const failed = runs.filter(function(r) { return r.conclusion === "failure" || r.conclusion === "timed_out" || r.conclusion === "startup_failure" || r.conclusion === "cancelled"; });
+          if (latest.status === "in_progress" || latest.status === "queued") {
+            const ljRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + latest.id + "/jobs?per_page=20&_cb=" + Date.now(), tk);
+            const lj = ljRes.ok ? ((await ljRes.json()).jobs || []) : [];
+            if (lj.some(function(j) { return j.conclusion === "failure" || j.conclusion === "timed_out"; })) {
+              targetRun = latest; note = "⚡ Build #" + latest.run_number + " ještě dobíhá, ale větev už spadla:";
+            } else if (failed.length !== 0) {
+              targetRun = failed[0]; note = "ℹ️ Právě běží build #" + latest.run_number + ". Níže je poslední spadlý build #" + targetRun.run_number + ":";
+            } else {
+              openDoctorModal("⏳ Build #" + latest.run_number + " právě běží", "Aktuální build probíhá bez chyby a žádný starší pád nebyl nalezen.", latest.html_url, null, null);
+              return;
+            }
+          } else if (latest.conclusion === "success") {
+            openDoctorModal("🟢 Poslední build (" + repo + ") je ZELENÝ", "Poslední build #" + latest.run_number + " (" + latest.name + ") skončil úspěšně (SUCCESS).", latest.html_url, failed[0] || null, function(p) { window.diagnoseLatestBuildError(p); });
+            return;
+          } else {
+            targetRun = failed[0] || latest;
+          }
+        }
+        const jRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + targetRun.id + "/jobs?per_page=30&_cb=" + Date.now(), tk);
+        if (!jRes.ok) throw new Error("Nelze načíst joby buildu (HTTP " + jRes.status + ").");
+        const allJobs = (await jRes.json()).jobs || [];
+        const badJobs = allJobs.filter(function(j) { return j.conclusion === "failure" || j.conclusion === "timed_out" || j.conclusion === "cancelled"; });
+        const jobsToScan = badJobs.length !== 0 ? badJobs : allJobs;
+        const lines = [];
+        if (note) lines.push(note, "");
+        lines.push("VÝTAH CHYBY BUILDU PROJEKTU: " + repo);
+        lines.push("Workflow: " + (targetRun.name || "Build") + " (#" + targetRun.run_number + ") | Stav: " + (targetRun.conclusion || targetRun.status));
+        lines.push("Odkaz: " + targetRun.html_url);
+        let firstUrl = targetRun.html_url;
+
+        if (jobsToScan.length === 0) {
+          lines.push("", "⚠️ GitHub Actions nevytvořil žádné joby — pravděpodobně chyba syntaxe YAML ve workflow (.github/workflows/build.yml). Otevři odkaz výše pro detail anotace.");
+        }
+
+        for (let i = 0; isLt(i, jobsToScan.length); i++) {
+          const jb = jobsToScan[i];
+          if (jb.html_url && firstUrl === targetRun.html_url) firstUrl = jb.html_url;
+          const fSteps = (jb.steps || []).filter(function(s) { return s.conclusion === "failure" || s.conclusion === "timed_out"; });
+          lines.push("", "SPADLÝ JOB: " + jb.name);
+          lines.push("Spadlý krok: " + (fSteps.length !== 0 ? fSteps.map(function(s) { return "#" + s.number + " " + s.name; }).join(", ") : "(neurčený krok)"));
+          try {
+            const aRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/check-runs/" + jb.id + "/annotations?_cb=" + Date.now(), tk);
+            if (aRes.ok) {
+              const anns = ((await aRes.json()) || []).filter(function(a) { return !/Node\.js 20 actions are deprecated/i.test(String(a.message || "")); });
+              anns.slice(0, 12).forEach(function(a) {
+                const loc = a.path && a.path !== ".github" ? (" [" + a.path + (a.start_line ? ":" + a.start_line : "") + "]") : "";
+                lines.push("  • (" + (a.annotation_level || "error") + ")" + loc + " " + String(a.message || "").trim());
+              });
+            }
+          } catch (_) {}
+          const rawLog = await fetchJobLogText(own, tk, repo, targetRun.id, jb, fSteps);
+          if (rawLog) {
+            lines.push("Chybové řádky z logu:");
+            extractRelevantErrorLines(rawLog).forEach(function(ln) { lines.push("  " + ln); });
+          }
+        }
+        const report = lines.join(NL);
+        try { await navigator.clipboard.writeText(report); } catch (_) {}
+        if (typeof window.log === "function") window.log("🩺 Výtah chyby #" + targetRun.run_number + " (" + repo + ") zkopírován do schránky.", "warn");
+        openDoctorModal("🩺 Výtah chyby buildu #" + targetRun.run_number + " (" + repo + ")", report, firstUrl, null, null);
+      } catch (err) {
+        if (typeof window.log === "function") window.log("❌ Chyba čtení logu: " + err.message, "err");
+        else alert("Chyba čtení logu: " + err.message);
+      } finally {
+        if (btn) { btn.disabled = false; btn.style.opacity = "1"; }
+        updateDoctorBtnLabel();
+      }
+    };
+
+    function mountDoctorButton() {
+      const checkBtn = document.getElementById("btnCheckStoresStatus");
+      const zipBot = document.getElementById("btnDownloadStavitelZipBottom");
+      const container = (checkBtn && checkBtn.parentElement) || (zipBot && zipBot.parentElement) || Array.from(document.querySelectorAll(".tools-buttons"))[1];
+      if (!container) return;
+      container.style.flexWrap = "wrap";
+      let btn = document.getElementById("btnDiagnoseBuildError");
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.id = "btnDiagnoseBuildError";
+        btn.type = "button";
+        btn.className = "btn-secondary";
+        if (checkBtn) container.insertBefore(btn, checkBtn);
+        else container.appendChild(btn);
+      }
+      btn.style.cssText = "flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:2px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.55);color:#fef3c7;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;";
+      btn.disabled = false;
+      btn.onclick = function() { window.diagnoseLatestBuildError(); };
+      updateDoctorBtnLabel();
+    }
+
+    const projSel = document.getElementById("projectSelect");
+    if (projSel && !projSel.__preflightDoctorBound) {
+      projSel.__preflightDoctorBound = true;
+      projSel.addEventListener("change", function() { updateDoctorBtnLabel(); renderPreflightBox(); });
+      new MutationObserver(updateDoctorBtnLabel).observe(projSel, { childList: true });
+    }
+    mountDoctorButton();
+    renderPreflightBox();
+    setTimeout(function() { mountDoctorButton(); renderPreflightBox(); }, 350);
+  })();
+</script>
+<script id="agp9Variant2AndMigratorScript">
+/* STAVITEL_AGP9_VARIANT2_AND_MIGRATOR_V1 */
+(function installAgp9Variant2AndMigratorV1() {
+    const LT = String.fromCharCode(60);
+    const GT = String.fromCharCode(62);
+    const SL = String.fromCharCode(47);
+    const NL = String.fromCharCode(10);
+    const SQ = String.fromCharCode(39);
+
+    function isLt(a, b) {
+      return String(a - b).charAt(0) === "-";
+    }
+
+    // 1. Obalení buildCzechUnifiedWorkflowYaml (JDK 21 + SDK 37.2 + Varianta 2 i Varianta 1 + 16 KB + Android CLI)
+    function patchKmpWorkflowYamlV2(rawYaml) {
+      if (typeof rawYaml !== "string" || !rawYaml) return rawYaml;
+      if (rawYaml.indexOf("Ensure Android SDK & Latest Android CLI") !== -1) return rawYaml;
+
+      let yaml = rawYaml.split("\r\n").join(NL);
+
+      yaml = yaml.replace(/(BUNDLE_ID:\s*["']?[a-zA-Z0-9_.]+)\.shared(["']?)/g, "$1$2");
+
+      if (yaml.indexOf(NL + "permissions:" + NL) === -1 && yaml.indexOf(NL + "env:" + NL) !== -1) {
+        yaml = yaml.split(NL + "env:" + NL).join(NL + "permissions:" + NL + "  contents: write" + NL + "  actions: read" + NL + "env:" + NL);
+      }
+
+      yaml = yaml
+        .split("Set up JDK 17").join("Set up JDK 21 LTS")
+        .split("java-version: '17'").join("java-version: '21'");
+
+      const gwOld = "cd /tmp/gw_init && gradle wrapper --gradle-version 8.7 --no-daemon";
+      const gwNew = 'GW_VER=$(sed -n \'s/.*gradle-\\([0-9.]*\\)-.*/\\1/p\' gradle/wrapper/gradle-wrapper.properties 2' + GT + '/dev/null | head -n 1); if [ -z "$GW_VER" ]; then if [ -f "androidApp/build.gradle.kts" ] || grep -q \'version "9\\.\' build.gradle.kts 2' + GT + '/dev/null; then GW_VER="9.9.3"; else GW_VER="8.11.1"; fi; fi; cd /tmp/gw_init && gradle wrapper --gradle-version "$GW_VER" --no-daemon';
+      yaml = yaml.split(gwOld).join(gwNew);
+
+      const iosAnchor = '          export PROJECT_BUILD_NUMBER="${BUILD_NUM}"';
+      if (yaml.indexOf(iosAnchor) !== -1 && yaml.indexOf("PYMACSDK") === -1) {
+        const iosLicenseEnsure = [
+          iosAnchor,
+          "          python3 - " + LT + LT + " " + SQ + "PYMACSDK" + SQ,
+          "          import os, hashlib, urllib.request, xml.etree.ElementTree as ET",
+          "          sdk_d = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or os.path.expanduser('~/Library/Android/sdk')",
+          "          os.makedirs(os.path.join(sdk_d, 'licenses'), exist_ok=True)",
+          "          open('local.properties', 'w', encoding='utf-8').write('sdk.dir=' + sdk_d + chr(10))",
+          "          urls = ['https://dl.google.com/android/repository/repository2-4.xml', 'https://dl.google.com/android/repository/repository2-3.xml']",
+          "          for al in ['addons_list-6.xml', 'addons_list-5.xml']:",
+          "              try:",
+          "                  rx = ET.fromstring(urllib.request.urlopen('https://dl.google.com/android/repository/' + al, timeout=15).read())",
+          "                  for el in rx.iter():",
+          "                      if el.tag.endswith('url') and el.text and 'repository2' in el.text:",
+          "                          u = el.text.strip()",
+          "                          urls.insert(0, u if u.startswith('http') else ('https://dl.google.com/android/repository/' + u))",
+          "              except Exception: pass",
+          "          for u in dict.fromkeys(urls):",
+          "              try:",
+          "                  rt = ET.fromstring(urllib.request.urlopen(u, timeout=20).read())",
+          "                  for el in rt.iter():",
+          "                      if el.tag.endswith('license') and el.attrib.get('id') and el.text:",
+          "                          lp = os.path.join(sdk_d, 'licenses', el.attrib['id'])",
+          "                          h1 = hashlib.sha1(el.text.encode('utf-8')).hexdigest()",
+          "                          cur = open(lp, 'r', errors='ignore').read() if os.path.isfile(lp) else ''",
+          "                          if h1 not in cur:",
+          "                              with open(lp, 'a', encoding='utf-8') as f: f.write(chr(10) + h1 + chr(10))",
+          "              except Exception: pass",
+          "          PYMACSDK"
+        ].join(NL);
+        yaml = yaml.split(iosAnchor).join(iosLicenseEnsure);
+      }
+
+      const buildStepAnchor = "      - name: Build Android Release AAB and APK";
+      const bStart = yaml.indexOf(buildStepAnchor);
+      if (bStart !== -1) {
+        const bEnd = yaml.indexOf(NL + "      - name: ", bStart + 10);
+        if (bEnd !== -1) {
+          let buildBlock = yaml.slice(bStart, bEnd)
+            .split("composeApp/build.gradle.kts").join("${AND_MOD}/build.gradle.kts")
+            .split(":composeApp:bundleRelease").join(":${AND_MOD}:bundleRelease")
+            .split("composeApp:bundleRelease").join(":${AND_MOD}:bundleRelease")
+            .split(":composeApp:assembleRelease").join(":${AND_MOD}:assembleRelease")
+            .split("composeApp:assembleRelease").join(":${AND_MOD}:assembleRelease");
+
+          const bLines = buildBlock.split(NL);
+          let runLineIdx = -1;
+          for (let i = 0; isLt(i, bLines.length); i++) {
+            if (bLines[i].trim() === "run: |") { runLineIdx = i; break; }
+          }
+          if (runLineIdx !== -1) {
+            const nextLn = bLines[runLineIdx + 1] || "          ";
+            const pm = nextLn.match(/^(\s*)/);
+            const rPad = (pm && pm[1]) ? pm[1] : "          ";
+            const detectModLines = [
+              rPad + 'AND_MOD="composeApp"',
+              rPad + 'if [ -f "androidApp/build.gradle.kts" ]; then',
+              rPad + '  AND_MOD="androidApp"',
+              rPad + 'elif [ ! -f "composeApp/build.gradle.kts" ] && [ -f "app/build.gradle.kts" ]; then',
+              rPad + '  AND_MOD="app"',
+              rPad + "fi",
+              rPad + 'echo "Aktivni Android aplikacni modul: :${AND_MOD}"'
+            ];
+            bLines.splice.apply(bLines, [runLineIdx + 1, 0].concat(detectModLines));
+          }
+
+          let lastGwIdx = -1;
+          for (let i = 0; isLt(i, bLines.length); i++) {
+            if (bLines[i].indexOf("gradlew") !== -1) lastGwIdx = i;
+          }
+          if (lastGwIdx !== -1) {
+            let insertCopyIdx = -1;
+            for (let i = lastGwIdx + 1; isLt(i, bLines.length); i++) {
+              if (bLines[i].indexOf("composeApp/build/outputs") !== -1) { insertCopyIdx = i; break; }
+            }
+            const cpm = insertCopyIdx !== -1 ? bLines[insertCopyIdx].match(/^(\s*)/) : null;
+            const cPad = (cpm && cpm[1]) ? cpm[1] : "          ";
+            const mirrorLines = [
+              cPad + 'if [ "$AND_MOD" != "composeApp" ]; then',
+              cPad + "  mkdir -p composeApp/build/outputs/bundle/release composeApp/build/outputs/apk/release",
+              cPad + '  for f in "${AND_MOD}"/build/outputs/bundle/release/*.aab; do',
+              cPad + '    [ -f "$f" ] && cp -f "$f" "composeApp/build/outputs/bundle/release/$(basename "$f" | sed "s/^${AND_MOD}-/composeApp-/")"',
+              cPad + "  done",
+              cPad + '  for f in "${AND_MOD}"/build/outputs/apk/release/*.apk; do',
+              cPad + '    [ -f "$f" ] && cp -f "$f" "composeApp/build/outputs/apk/release/$(basename "$f" | sed "s/^${AND_MOD}-/composeApp-/")"',
+              cPad + "  done",
+              cPad + "fi"
+            ];
+            if (insertCopyIdx !== -1) bLines.splice.apply(bLines, [insertCopyIdx, 0].concat(mirrorLines));
+            else bLines.push.apply(bLines, mirrorLines);
+          }
+
+          yaml = yaml.slice(0, bStart) + bLines.join(NL) + yaml.slice(bEnd);
+        }
+
+        const sdkPyLines = [
+          "import os, re, glob, shutil, hashlib, subprocess, urllib.request, xml.etree.ElementTree as ET",
+          "NL = chr(10)",
+          "sdk_dir = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or '/usr/local/lib/android/sdk'",
+          "os.makedirs(sdk_dir, exist_ok=True)",
+          "subprocess.run(['sudo', 'chmod', '-R', 'a+rwX', sdk_dir], check=False)",
+          "open('local.properties', 'w', encoding='utf-8').write(f'sdk.dir={sdk_dir}' + NL)",
+          "lic_dir = os.path.join(sdk_dir, 'licenses')",
+          "os.makedirs(lic_dir, exist_ok=True)",
+          "repo_urls = []",
+          "for al in ['addons_list-6.xml', 'addons_list-5.xml', 'addons_list-4.xml']:",
+          "    try:",
+          "        req = urllib.request.Request('https://dl.google.com/android/repository/' + al, headers={'User-Agent': 'Stavitel-SDK'})",
+          "        rx = ET.fromstring(urllib.request.urlopen(req, timeout=15).read())",
+          "        for el in rx.iter():",
+          "            if el.tag.endswith('url') and el.text and 'repository2' in el.text:",
+          "                u = el.text.strip()",
+          "                full_u = u if u.startswith('http') else ('https://dl.google.com/android/repository/' + u)",
+          "                if full_u not in repo_urls: repo_urls.append(full_u)",
+          "    except Exception: pass",
+          "for fb in ['repository2-5.xml', 'repository2-4.xml', 'repository2-3.xml']:",
+          "    fu = 'https://dl.google.com/android/repository/' + fb",
+          "    if fu not in repo_urls: repo_urls.append(fu)",
+          "cmd_zips = []",
+          "for rurl in repo_urls:",
+          "    try:",
+          "        req = urllib.request.Request(rurl, headers={'User-Agent': 'Stavitel-SDK'})",
+          "        root = ET.fromstring(urllib.request.urlopen(req, timeout=25).read())",
+          "        for el in root.iter():",
+          "            t = el.tag.split('}')[-1]",
+          "            if t == 'license' and el.attrib.get('id') and el.text:",
+          "                lid = el.attrib['id']",
+          "                h1 = hashlib.sha1(el.text.encode('utf-8')).hexdigest()",
+          "                lp = os.path.join(lic_dir, lid)",
+          "                cur = open(lp, 'r', encoding='utf-8', errors='ignore').read() if os.path.isfile(lp) else ''",
+          "                if h1 not in cur:",
+          "                    with open(lp, 'a', encoding='utf-8') as lf: lf.write(NL + h1 + NL)",
+          "            elif t == 'url' and el.text and 'commandlinetools-linux' in el.text and el.text.strip().endswith('.zip'):",
+          "                cmd_zips.append(el.text.strip())",
+          "    except Exception: pass",
+          "try:",
+          "    subprocess.run(['bash', '-c', 'curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash'], capture_output=True, text=True, timeout=60)",
+          "except Exception: pass",
+          "home = os.path.expanduser('~')",
+          "cands_bin = [os.path.join(home, '.local/bin/android'), os.path.join(home, '.android/bin/android'), os.path.join(home, 'bin/android')] + glob.glob('/tmp/cmdtools_ext/**/android', recursive=True)",
+          "android_bin = next((c for c in cands_bin if os.path.isfile(c) and os.access(c, os.X_OK)), '')",
+          "if not android_bin and cmd_zips:",
+          "    best_z = max(cmd_zips, key=lambda s: [int(n) for n in re.findall(r'\\d+', s)] or [0])",
+          "    dl_url = best_z if best_z.startswith('http') else ('https://dl.google.com/android/repository/' + best_z)",
+          "    try:",
+          "        urllib.request.urlretrieve(dl_url, '/tmp/cmdtools_latest.zip')",
+          "        shutil.rmtree('/tmp/cmdtools_ext', ignore_errors=True)",
+          "        os.makedirs('/tmp/cmdtools_ext', exist_ok=True)",
+          "        subprocess.run(['unzip', '-q', '-o', '/tmp/cmdtools_latest.zip', '-d', '/tmp/cmdtools_ext'], check=True)",
+          "        for rd, _, fls in os.walk('/tmp/cmdtools_ext'):",
+          "            if 'android' in fls:",
+          "                android_bin = os.path.join(rd, 'android')",
+          "                os.chmod(android_bin, 0o755)",
+          "                break",
+          "    except Exception: pass",
+          "if android_bin:",
+          "    open('/tmp/android_cli_bin.txt', 'w', encoding='utf-8').write(android_bin)",
+          "gsrc = ''",
+          "for gp in ['androidApp/build.gradle.kts', 'composeApp/build.gradle.kts', 'app/build.gradle.kts']:",
+          "    if os.path.isfile(gp): gsrc += NL + open(gp, 'r', encoding='utf-8').read()",
+          "req_plats = []",
+          "m_rel = re.search(r'release\\s*\\(\\s*(\\d+)\\s*\\)\\s*\\{[^}]*minorApiLevel\\s*=\\s*(\\d+)', gsrc)",
+          "if m_rel: req_plats.append(f'{m_rel.group(1)}.{m_rel.group(2)}')",
+          "for m_cs in re.findall(r'compileSdk\\s*=\\s*(\\d+)', gsrc):",
+          "    req_plats.append(f'{m_cs}.0' if int(m_cs) " + GT + "= 37 else m_cs)",
+          "if os.path.isfile('androidApp/build.gradle.kts') and '37.2' not in req_plats: req_plats.append('37.2')",
+          "if not req_plats: req_plats.append('36')",
+          "yes_in = ('y' + NL) * 60",
+          "for rp in dict.fromkeys(req_plats):",
+          "    pdir = os.path.join(sdk_dir, 'platforms', f'android-{rp}')",
+          "    if android_bin and not os.path.isdir(pdir):",
+          "        for tgt in [f'platforms/android-{rp}', f'platforms;android-{rp}']:",
+          "            if os.path.isdir(pdir): break",
+          "            try: subprocess.run([android_bin, f'--sdk={sdk_dir}', 'sdk', 'install', tgt], input=yes_in, capture_output=True, text=True, timeout=120)",
+          "            except Exception: pass",
+          "print('Pripravene Android SDK platformy:', ', '.join(req_plats))"
+        ];
+
+        const sdkStepYaml = [
+          "      - name: Ensure Android SDK & Latest Android CLI",
+          "        run: |",
+          "          python3 - " + LT + LT + " " + SQ + "PYSDK" + SQ
+        ].concat(sdkPyLines.map(function(ln) { return "          " + ln; }))
+         .concat(["          PYSDK"])
+         .join(NL);
+
+        yaml = yaml.split(buildStepAnchor).join(sdkStepYaml + NL + buildStepAnchor);
+      }
+
+      const uploadAnchor = "      - name: Upload Android Artifacts (.apk & .aab)";
+      if (yaml.indexOf(uploadAnchor) !== -1) {
+        const pyDiagLines = [
+          "import os, glob, json, zipfile, subprocess",
+          "NL = chr(10)",
+          "sdk_dir = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or '/usr/local/lib/android/sdk'",
+          "os.makedirs('composeApp/build/outputs', exist_ok=True)",
+          "aab_list = sorted(glob.glob('composeApp/build/outputs/bundle/release/*.aab'))",
+          "apk_list = sorted(glob.glob('composeApp/build/outputs/apk/release/*.apk'))",
+          "aab_path = aab_list[0] if aab_list else ''",
+          "apk_path = apk_list[0] if apk_list else ''",
+          "def fmt_mb(sz): return f'{sz / 1048576.0:.2f} MB ({sz:,} B)'",
+          "def parse_elf(raw):",
+          "    if len(raw) " + LT + " 64 or raw[:4] != bytes([127, 69, 76, 70]): return {'elf': False}",
+          "    cls = raw[4]",
+          "    end = 'little' if raw[5] == 1 else 'big'",
+          "    aligns = []",
+          "    if cls == 2:",
+          "        phoff, phent, phnum = int.from_bytes(raw[32:40], end), int.from_bytes(raw[54:56], end), int.from_bytes(raw[56:58], end)",
+          "        for i in range(phnum):",
+          "            o = phoff + i * phent",
+          "            if o + 56 " + LT + "= len(raw) and int.from_bytes(raw[o:o+4], end) == 1: aligns.append(int.from_bytes(raw[o+48:o+56], end))",
+          "    elif cls == 1:",
+          "        phoff, phent, phnum = int.from_bytes(raw[28:32], end), int.from_bytes(raw[42:44], end), int.from_bytes(raw[44:46], end)",
+          "        for i in range(phnum):",
+          "            o = phoff + i * phent",
+          "            if o + 32 " + LT + "= len(raw) and int.from_bytes(raw[o:o+4], end) == 1: aligns.append(int.from_bytes(raw[o+28:o+32], end))",
+          "    min_al = min(aligns) if aligns else 0",
+          "    is64 = (cls == 2)",
+          "    return {'elf': True, 'bits': 64 if is64 else 32, 'align': min_al, 'ok16k': (not is64) or (min_al " + GT + "= 16384)}",
+          "rep = ['### 🛡️ Kontrola 16 KB stránek paměti & Google Android CLI']",
+          "if aab_path and os.path.isfile(aab_path):",
+          "    so_rows, apk_issues, all_ok = [], [], True",
+          "    rep.append('- **AAB:** `' + os.path.basename(aab_path) + '` — ' + fmt_mb(os.path.getsize(aab_path)))",
+          "    with zipfile.ZipFile(aab_path, 'r') as za:",
+          "        for n in sorted(za.namelist()):",
+          "            if n.startswith('base/lib/') and n.endswith('.so'):",
+          "                parts = n.split('/')",
+          "                ed = parse_elf(za.read(n))",
+          "                if ed.get('elf'):",
+          "                    al = ed['align']",
+          "                    if not ed['ok16k']: all_ok = False",
+          "                    so_rows.append(f'  - `{parts[2]}/{parts[-1]}` ({ed[\"bits\"]}-bit): **{al // 1024} KB** — ' + ('✅ 16 KB OK' if ed['ok16k'] else '❌ JEN 4 KB!'))",
+          "    if apk_path and os.path.isfile(apk_path):",
+          "        rep.append('- **APK:** `' + os.path.basename(apk_path) + '` — ' + fmt_mb(os.path.getsize(apk_path)))",
+          "        with open(apk_path, 'rb') as fa, zipfile.ZipFile(apk_path, 'r') as zp:",
+          "            for zi in zp.infolist():",
+          "                if zi.filename.startswith('lib/') and zi.filename.endswith('.so') and zi.compress_type == 0:",
+          "                    is64 = ('arm64-v8a' in zi.filename or 'x86_64' in zi.filename)",
+          "                    fa.seek(zi.header_offset + 26)",
+          "                    ln_b = fa.read(4)",
+          "                    doff = zi.header_offset + 30 + int.from_bytes(ln_b[0:2], 'little') + int.from_bytes(ln_b[2:4], 'little')",
+          "                    if is64 and (doff % 16384 != 0):",
+          "                        all_ok = False; apk_issues.append(f'  - `{zi.filename}`: ZIP offset {doff} není zarovnán na 16 KB')",
+          "    rep.append('- **Stav 16 KB zarovnání:** ' + ('🟢 VYHOVUJE' if all_ok else '🔴 NEVYHOVUJE!'))",
+          "    rep.extend(so_rows); rep.extend(apk_issues)",
+          "    abin = open('/tmp/android_cli_bin.txt', 'r').read().strip() if os.path.isfile('/tmp/android_cli_bin.txt') else ''",
+          "    if abin and os.path.isfile(abin):",
+          "        try:",
+          "            an = subprocess.run([abin, f'--sdk={sdk_dir}', 'analyze', '--format=json', aab_path], capture_output=True, text=True, timeout=90)",
+          "            if an.returncode == 0 and an.stdout.strip():",
+          "                rep.append('```json')",
+          "                rep.append(an.stdout.strip()[:1200])",
+          "                rep.append('```')",
+          "        except Exception: pass",
+          "md = NL.join(rep) + NL",
+          "print(md)",
+          "open('composeApp/build/outputs/android_cli_report.md', 'w', encoding='utf-8').write(md)",
+          "sp = os.environ.get('GITHUB_STEP_SUMMARY', '')",
+          "if sp:",
+          "    with open(sp, 'a', encoding='utf-8') as sf: sf.write(md)"
+        ];
+
+        const diagStepYaml = [
+          "      - name: Android CLI Analyze & 16 KB Page Size Check",
+          "        run: |",
+          "          python3 - " + LT + LT + " " + SQ + "PYEOF" + SQ
+        ].concat(pyDiagLines.map(function(ln) { return "          " + ln; }))
+         .concat(["          PYEOF"])
+         .join(NL);
+
+        yaml = yaml.split(uploadAnchor).join(diagStepYaml + NL + uploadAnchor);
+        const artAnchor = "            composeApp/build/outputs/bundle/release/*.aab";
+        if (yaml.indexOf("android_cli_report.md") === -1) {
+          yaml = yaml.split(artAnchor).join(artAnchor + NL + "            composeApp/build/outputs/android_cli_report.md");
+        }
+      }
+
+      return yaml;
+    }
+
+    window.__patchKmpWorkflowYamlV2 = patchKmpWorkflowYamlV2;
+    const baseUnifiedFn = window.__preAgp9V2UnifiedYamlFn || window.buildCzechUnifiedWorkflowYaml;
+    if (typeof baseUnifiedFn === "function") {
+      window.__preAgp9V2UnifiedYamlFn = baseUnifiedFn;
+      window.buildCzechUnifiedWorkflowYaml = function(appName, bundleId, appVer, shouldPublish, includeIos) {
+        let cleanBundle = typeof bundleId === "string" ? bundleId.trim().replace(/\.shared$/i, "") : bundleId;
+        if (typeof stagedFiles !== "undefined" && stagedFiles && stagedFiles["androidApp/build.gradle.kts"]) {
+          const mApp = String(stagedFiles["androidApp/build.gradle.kts"]).match(/applicationId\s*=\s*["']([a-zA-Z0-9_.]+)["']/);
+          if (mApp && mApp[1] && mApp[1].indexOf("$") === -1) {
+            cleanBundle = mApp[1].trim().replace(/\.shared$/i, "");
+          }
+        }
+        const args = Array.prototype.slice.call(arguments);
+        if (args.length !== 0) args[1] = cleanBundle;
+        return patchKmpWorkflowYamlV2(baseUnifiedFn.apply(this, args));
+      };
+    }
+
+    // 2. Obalení detectProjectFromFiles (ignorování .shared a podpora androidApp/ cest)
+    const origDetectFn = window.__preAgp9V2DetectProj || window.detectProjectFromFiles;
+    if (typeof origDetectFn === "function") {
+      window.__preAgp9V2DetectProj = origDetectFn;
+      window.detectProjectFromFiles = function(argMap) {
+        const targetObj = argMap || (typeof stagedFiles !== "undefined" ? stagedFiles : null);
+        const undo = [];
+        if (targetObj && typeof targetObj === "object") {
+          if (typeof targetObj["composeApp/build.gradle.kts"] === "string") {
+            const origC = targetObj["composeApp/build.gradle.kts"];
+            let virtC = origC.replace(/\.shared(["'])/g, "$1");
+            if (targetObj["androidApp/build.gradle.kts"] && virtC.indexOf("applicationId") === -1) {
+              const mAid = String(targetObj["androidApp/build.gradle.kts"]).match(/applicationId\s*=\s*["'][^"']+["']/);
+              if (mAid) virtC = virtC + NL + "// " + mAid[0];
+            }
+            if (virtC !== origC) {
+              undo.push(function() { targetObj["composeApp/build.gradle.kts"] = origC; });
+              targetObj["composeApp/build.gradle.kts"] = virtC;
+            }
+          } else if (targetObj["androidApp/build.gradle.kts"]) {
+            undo.push(function() { delete targetObj["composeApp/build.gradle.kts"]; });
+            targetObj["composeApp/build.gradle.kts"] = targetObj["androidApp/build.gradle.kts"];
+          }
+          if (!targetObj["composeApp/src/androidMain/res/values/strings.xml"] && targetObj["androidApp/src/main/res/values/strings.xml"]) {
+            undo.push(function() { delete targetObj["composeApp/src/androidMain/res/values/strings.xml"]; });
+            targetObj["composeApp/src/androidMain/res/values/strings.xml"] = targetObj["androidApp/src/main/res/values/strings.xml"];
+          }
+        }
+        const restoreAll = function() {
+          for (let i = undo.length - 1; !isLt(i, 0); i--) undo[i]();
+        };
+        const cleanResult = function(res) {
+          if (typeof res === "string") return res.replace(/\.shared$/i, "");
+          if (res && typeof res === "object") {
+            ["bundleId", "packageName", "namespace", "pkg"].forEach(function(k) {
+              if (typeof res[k] === "string") res[k] = res[k].replace(/\.shared$/i, "");
+            });
+          }
+          return res;
+        };
+        try {
+          const out = origDetectFn.apply(this, arguments);
+          if (out && typeof out.then === "function") {
+            return out.then(function(v) { restoreAll(); return cleanResult(v); }, function(e) { restoreAll(); throw e; });
+          }
+          restoreAll();
+          return cleanResult(out);
+        } catch (err) {
+          restoreAll();
+          throw err;
+        }
+      };
+    }
+
+    // 3. Automatický [skip ci] úklid starých souborů Varianty 1 při nahrání souborů Varianty 2 do starého repozitáře
+    async function cleanupLegacyVariant1BeforePush() {
+      if (typeof stagedFiles === "undefined" || !stagedFiles || !stagedFiles["androidApp/build.gradle.kts"]) return;
+      const sel = document.getElementById("projectSelect");
+      let repo = sel ? String(sel.value || "").trim() : "";
+      if (repo === "__NEW__") {
+        const inp = document.getElementById("newProjectName");
+        repo = inp ? String(inp.value || "").trim() : "";
+      }
+      if (!repo || /^(stavitelaplikaci|ios-keys|stavitelpm)$/i.test(repo)) return;
+      const own = String(localStorage.getItem("stavitel_gh_user") || (document.getElementById("ghUsername") && document.getElementById("ghUsername").value) || "drozkar-glitch").trim();
+      const tk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
+      if (!own || !tk) return;
+
+      const hdrs = { "Authorization": "Bearer " + tk, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+      const rInfoRes = await fetch("https://api.github.com/repos/" + own + "/" + repo, { headers: hdrs, cache: "no-store" });
+      if (!rInfoRes.ok) return;
+      const rInfo = await rInfoRes.json();
+      const br = rInfo.default_branch || "main";
+      const refRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/ref/heads/" + br, { headers: hdrs, cache: "no-store" });
+      if (!refRes.ok) return;
+      const headSha = (await refRes.json()).object.sha;
+      const comRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/commits/" + headSha, { headers: hdrs });
+      if (!comRes.ok) return;
+      const treeSha = (await comRes.json()).tree.sha;
+      const trRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/trees/" + treeSha + "?recursive=1", { headers: hdrs });
+      if (!trRes.ok) return;
+      const trData = await trRes.json();
+      if (trData.truncated) return;
+
+      const isObsoleteV1 = function(p) {
+        if (p in stagedFiles) return false;
+        if (p === "composeApp/src/androidMain/AndroidManifest.xml") return true;
+        if (p.indexOf("composeApp/src/androidMain/res/") === 0) return true;
+        if (p.indexOf("composeApp/src/androidMain/assets/") === 0 && Object.keys(stagedFiles).some(function(k) { return k.indexOf("androidApp/src/main/assets/") === 0; })) return true;
+        if ((p.indexOf("composeApp/src/androidMain/kotlin/") === 0 || p.indexOf("composeApp/src/androidMain/java/") === 0) && p.slice(-16) === "/MainActivity.kt") return true;
+        return false;
+      };
+
+      const obs = (trData.tree || []).filter(function(it) { return it.type === "blob" && isObsoleteV1(it.path); });
+      if (obs.length === 0) return;
+
+      if (typeof window.log === "function") {
+        window.log("🧹 Čistím " + obs.length + " starých souborů Varianty 1 z composeApp/src/androidMain/ před nahráním Varianty 2...", "warn");
+      }
+      const cleanTree = (trData.tree || []).filter(function(it) { return it.type === "blob" && !isObsoleteV1(it.path); }).map(function(it) {
+        return { path: it.path, mode: it.mode || "100644", type: "blob", sha: it.sha };
+      });
+      const ntRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/trees", {
+        method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, hdrs),
+        body: JSON.stringify({ tree: cleanTree })
+      });
+      if (!ntRes.ok) return;
+      const ncRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/commits", {
+        method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, hdrs),
+        body: JSON.stringify({ message: "Uklid starych Android souboru pred prechodem na Variantu 2 [skip ci]", tree: (await ntRes.json()).sha, parents: [headSha] })
+      });
+      if (!ncRes.ok) return;
+      await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/refs/heads/" + br, {
+        method: "PATCH", headers: Object.assign({ "Content-Type": "application/json" }, hdrs),
+        body: JSON.stringify({ sha: (await ncRes.json()).sha, force: false })
+      });
+    }
+
+    ["runFullPipeline", "pushToGitHubOnly"].forEach(function(fnName) {
+      const key = "__preAgp9V2Push_" + fnName;
+      const orig = window[key] || window[fnName];
+      if (typeof orig === "function") {
+        window[key] = orig;
+        window[fnName] = async function() {
+          try { await cleanupLegacyVariant1BeforePush(); } catch (_) {}
+          return await orig.apply(this, arguments);
+        };
+      }
+    });
+
+    // 4. Interaktivní migrátor KMP projektů na AGP 9.5.3 (Varianta 2)
+    function findBalancedBlock(src, headRe, fromPos) {
+      const sub = fromPos ? src.slice(fromPos) : src;
+      const m = headRe.exec(sub);
+      if (!m) return null;
+      const matchStart = (fromPos || 0) + m.index;
+      const openIdx = src.indexOf("{", matchStart + m[0].length - 1);
+      if (openIdx === -1) return null;
+      let depth = 0;
+      let inStr = "";
+      let inLineCom = false;
+      let inBlkCom = false;
+      for (let i = openIdx; isLt(i, src.length); i++) {
+        const ch = src.charAt(i);
+        const nx = (i + 1 !== src.length) ? src.charAt(i + 1) : "";
+        if (inLineCom) {
+          if (ch === NL) inLineCom = false;
+          continue;
+        }
+        if (inBlkCom) {
+          if (ch === "*" && nx === SL) { inBlkCom = false; i++; }
+          continue;
+        }
+        if (inStr) {
+          if (ch === "\\" && i + 1 !== src.length) { i++; continue; }
+          if (ch === inStr) inStr = "";
+          continue;
+        }
+        if (ch === SL && nx === SL) { inLineCom = true; i++; continue; }
+        if (ch === SL && nx === "*") { inBlkCom = true; i++; continue; }
+        if (ch === '"' || ch === SQ) { inStr = ch; continue; }
+        if (ch === "{") depth++;
+        else if (ch === "}") {
+          depth--;
+          if (depth === 0) {
+            return {
+              start: matchStart,
+              open: openIdx,
+              end: i + 1,
+              inner: src.slice(openIdx + 1, i),
+              full: src.slice(matchStart, i + 1)
+            };
+          }
+        }
+      }
+      return null;
+    }
+
+    function decodeB64Utf8(b64) {
+      const clean = String(b64 || "").replace(/\s+/g, "");
+      const bin = atob(clean);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; isLt(i, bin.length); i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+
+    async function migApi(tk, path, method, bodyObj, allow404) {
+      const opts = {
+        method: method || "GET",
+        headers: {
+          "Authorization": "Bearer " + tk,
+          "Accept": "application/vnd.github+json",
+          "X-GitHub-Api-Version": "2022-11-28"
+        },
+        cache: "no-store"
+      };
+      if (bodyObj !== undefined && bodyObj !== null) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(bodyObj);
+      }
+      const res = await fetch("https://api.github.com" + path, opts);
+      if (allow404 && res.status === 404) return null;
+      if (!res.ok) {
+        const t = await res.text().catch(function() { return ""; });
+        throw new Error("HTTP " + res.status + " (" + path + "): " + t.slice(0, 160));
+      }
+      if (res.status === 204) return {};
+      return await res.json();
+    }
+
+    async function readRepoTextFile(tk, own, repo, shaMap, path) {
+      const sha = shaMap.get(path);
+      if (!sha) return "";
+      const bl = await migApi(tk, "/repos/" + own + "/" + repo + "/git/blobs/" + sha, "GET", null, true);
+      if (!bl || !bl.content) return "";
+      return decodeB64Utf8(bl.content).split("\r\n").join(NL);
+    }
+
+    function transformComposeKtsToV2(oldComposeKts, appNamespace, minSdkVal, hasSerialization) {
+      const kBlk = findBalancedBlock(oldComposeKts, /\bkotlin\s*\{/);
+      let kInner = kBlk ? kBlk.inner : "";
+
+      while (true) {
+        const ab = findBalancedBlock(kInner, /\bandroidTarget\s*\{/);
+        if (!ab) break;
+        kInner = kInner.slice(0, ab.start) + kInner.slice(ab.end);
+      }
+      kInner = kInner.replace(/\bandroidTarget\s*\(\s*\)/g, "");
+      kInner = kInner.replace(/\bjvmToolchain\s*\([^)]*\)/g, "");
+
+      const sBlk = findBalancedBlock(kInner, /\bsourceSets\s*\{/);
+      if (sBlk) {
+        let sInner = sBlk.inner;
+        sInner = sInner.replace(/androidx\.activity:activity-compose:[0-9A-Za-z._-]+/g, "androidx.activity:activity-compose:1.13.0");
+        sInner = sInner.replace(/androidx\.credentials:credentials:[0-9A-Za-z._-]+/g, "androidx.credentials:credentials:1.6.0");
+        sInner = sInner.replace(/androidx\.credentials:credentials-play-services-auth:[0-9A-Za-z._-]+/g, "androidx.credentials:credentials-play-services-auth:1.6.0");
+        sInner = sInner.replace(/\bimplementation\s*\(/g, "api(");
+        if (sInner.indexOf("activity-compose") === -1 && sInner.indexOf("activity.compose") === -1) {
+          const amBlk = findBalancedBlock(sInner, /\bandroidMain\.dependencies\s*\{/);
+          if (amBlk) {
+            sInner = sInner.slice(0, amBlk.open + 1) + NL + '            api("androidx.activity:activity-compose:1.13.0")' + sInner.slice(amBlk.open + 1);
+          }
+        }
+        kInner = kInner.slice(0, sBlk.open + 1) + sInner + kInner.slice(sBlk.end - 1);
+      } else {
+        kInner = kInner + NL + [
+          "    sourceSets {",
+          "        androidMain.dependencies {",
+          '            api("androidx.activity:activity-compose:1.13.0")',
+          "        }",
+          "        commonMain.dependencies {",
+          "            api(compose.runtime)",
+          "            api(compose.foundation)",
+          "            api(compose.material3)",
+          "            api(compose.ui)",
+          "        }",
+          "    }"
+        ].join(NL) + NL;
+      }
+
+      if (!/\biosArm64\b/.test(kInner)) {
+        kInner = [
+          "    listOf(",
+          "        iosX64(),",
+          "        iosArm64(),",
+          "        iosSimulatorArm64()",
+          "    ).forEach { iosTarget -" + GT,
+          "        iosTarget.binaries.framework {",
+          '            baseName = "ComposeApp"',
+          "            isStatic = true",
+          "        }",
+          "    }",
+          ""
+        ].join(NL) + kInner;
+      }
+
+      const androidLibHeader = [
+        "    jvmToolchain(21)",
+        "",
+        "    android {",
+        '        namespace = "' + appNamespace + '.shared"',
+        "        compileSdk {",
+        "            version = release(37) {",
+        "                minorApiLevel = 2",
+        "            }",
+        "        }",
+        "        minSdk = " + minSdkVal,
+        "    }",
+        ""
+      ].join(NL);
+
+      const imports = oldComposeKts.split(NL).filter(function(ln) {
+        const t = ln.trim();
+        if (t.indexOf("import ") !== 0) return false;
+        if (t === "import java.io.File" && kInner.indexOf("File(") === -1) return false;
+        if (t.indexOf("ExperimentalKotlinGradlePluginApi") !== -1 && kInner.indexOf("ExperimentalKotlinGradlePluginApi") === -1) return false;
+        if (t.indexOf("org.jetbrains.kotlin.gradle.dsl.JvmTarget") !== -1 && kInner.indexOf("JvmTarget") === -1) return false;
+        return true;
+      });
+
+      const plugLines = [
+        "plugins {",
+        '    id("org.jetbrains.kotlin.multiplatform")',
+        '    id("com.android.kotlin.multiplatform.library")',
+        '    id("org.jetbrains.compose")',
+        '    id("org.jetbrains.kotlin.plugin.compose")'
+      ];
+      if (hasSerialization) {
+        plugLines.push('    id("org.jetbrains.kotlin.plugin.serialization")');
+      }
+      plugLines.push("}");
+
+      const outParts = [];
+      if (imports.length !== 0) outParts.push(imports.join(NL), "");
+      outParts.push(plugLines.join(NL), "");
+      outParts.push("kotlin {" + NL + androidLibHeader + NL + kInner.trim() + NL + "}" + NL);
+      return outParts.join(NL);
+    }
+
+    function buildRootGradleV2(oldRootKts, hasSerialization) {
+      const coreIds = {
+        "com.android.application": true,
+        "com.android.library": true,
+        "com.android.kotlin.multiplatform.library": true,
+        "org.jetbrains.compose": true,
+        "org.jetbrains.kotlin.multiplatform": true,
+        "org.jetbrains.kotlin.android": true,
+        "org.jetbrains.kotlin.plugin.compose": true,
+        "org.jetbrains.kotlin.plugin.serialization": true
+      };
+      const extraLines = [];
+      const reId = /id\s*\(\s*["']([^"']+)["']\s*\)\s*version\s*["']([^"']+)["']\s*apply\s+false/g;
+      let m;
+      while ((m = reId.exec(oldRootKts || "")) !== null) {
+        if (!coreIds[m[1]]) {
+          extraLines.push('    id("' + m[1] + '") version "' + m[2] + '" apply false');
+        }
+      }
+      const lines = [
+        "plugins {",
+        '    id("com.android.application") version "9.5.3" apply false',
+        '    id("com.android.kotlin.multiplatform.library") version "9.5.3" apply false',
+        '    id("org.jetbrains.compose") version "1.13.0" apply false',
+        '    id("org.jetbrains.kotlin.multiplatform") version "2.5.0" apply false',
+        '    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false'
+      ];
+      if (hasSerialization) {
+        lines.push('    id("org.jetbrains.kotlin.plugin.serialization") version "2.5.0" apply false');
+      }
+      extraLines.forEach(function(el) { lines.push(el); });
+      lines.push("}", "");
+      return lines.join(NL);
+    }
+
+    function buildAndroidAppGradleV2(appNamespace, appId, minSdkVal, isMinify, hasGoogleServices) {
+      const plugs = [
+        "plugins {",
+        '    id("com.android.application")',
+        '    id("org.jetbrains.kotlin.plugin.compose")'
+      ];
+      if (hasGoogleServices) plugs.push('    id("com.google.gms.google-services")');
+      plugs.push("}");
+
+      return [
+        "import java.io.File",
+        "",
+        plugs.join(NL),
+        "",
+        'val ciBuildNumber = (System.getenv("PROJECT_BUILD_NUMBER") ?: System.getenv("GITHUB_RUN_NUMBER") ?: "1").toIntOrNull() ?: 1',
+        'val ciAppVersion = (System.getenv("APP_VERSION") ?: "1.0").trim().ifEmpty { "1.0" }',
+        'val keystorePath = (System.getenv("CM_KEYSTORE_PATH") ?: System.getenv("ANDROID_KEYSTORE_PATH") ?: "").trim()',
+        'val keystorePassword = (System.getenv("CM_KEYSTORE_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "").trim()',
+        'val keyAliasName = (System.getenv("CM_KEY_ALIAS") ?: System.getenv("ANDROID_KEY_ALIAS") ?: "").trim()',
+        'val keyPasswordVal = (System.getenv("CM_KEY_PASSWORD") ?: System.getenv("ANDROID_KEY_PASSWORD") ?: keystorePassword).trim()',
+        "val hasReleaseKeystore = keystorePath.isNotEmpty() && File(keystorePath).exists() && keystorePassword.isNotEmpty() && keyAliasName.isNotEmpty()",
+        "",
+        "android {",
+        '    namespace = "' + appNamespace + '"',
+        "    compileSdk {",
+        "        version = release(37) {",
+        "            minorApiLevel = 2",
+        "        }",
+        "    }",
+        "",
+        "    defaultConfig {",
+        '        applicationId = "' + appId + '"',
+        "        minSdk = " + minSdkVal,
+        "        targetSdk = 37",
+        "        versionCode = ciBuildNumber",
+        '        versionName = "$ciAppVersion.$ciBuildNumber"',
+        "    }",
+        "    signingConfigs {",
+        '        create("release") {',
+        "            if (hasReleaseKeystore) {",
+        "                storeFile = File(keystorePath)",
+        "                storePassword = keystorePassword",
+        "                keyAlias = keyAliasName",
+        "                keyPassword = keyPasswordVal",
+        "            }",
+        "        }",
+        "    }",
+        "    packaging {",
+        "        resources {",
+        '            excludes += "/META-INF/{AL2.0,LGPL2.1}"',
+        "        }",
+        "        jniLibs {",
+        "            useLegacyPackaging = false",
+        "        }",
+        "    }",
+        "    buildTypes {",
+        '        getByName("release") {',
+        "            isMinifyEnabled = " + (isMinify ? "true" : "false"),
+        "            if (hasReleaseKeystore) {",
+        '                signingConfig = signingConfigs.getByName("release")',
+        "            }",
+        "        }",
+        "    }",
+        "    buildFeatures {",
+        "        compose = true",
+        "    }",
+        "    compileOptions {",
+        "        sourceCompatibility = JavaVersion.VERSION_21",
+        "        targetCompatibility = JavaVersion.VERSION_21",
+        "    }",
+        "}",
+        "",
+        "dependencies {",
+        '    implementation(project(":composeApp"))',
+        '    implementation("androidx.activity:activity-compose:1.13.0")',
+        "}",
+        ""
+      ].join(NL);
+    }
+
+    function updateLibsVersionsToml(tomlTxt) {
+      if (!tomlTxt) return "";
+      let t = tomlTxt;
+      t = t.replace(/^(\s*agp\s*=\s*["'])[^"']+(['"])/m, "$19.5.3$2");
+      t = t.replace(/^(\s*kotlin\s*=\s*["'])[^"']+(['"])/m, "$12.5.0$2");
+      t = t.replace(/^(\s*compose(?:-multiplatform|-plugin)?\s*=\s*["'])[^"']+(['"])/m, "$11.13.0$2");
+      t = t.replace(/^(\s*androidx-activity(?:Compose|-compose)?\s*=\s*["'])[^"']+(['"])/m, "$11.13.0$2");
+      t = t.replace(/^(\s*android-(?:compileSdk|targetSdk)\s*=\s*["'])[^"']+(['"])/m, "$137$2");
+      return t;
+    }
+
+    window.openAgp9MigratorModal = async function() {
+      const own = String(localStorage.getItem("stavitel_gh_user") || (document.getElementById("ghUsername") && document.getElementById("ghUsername").value) || "drozkar-glitch").trim();
+      const tk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
+      if (!own || !tk) { alert("Nejprve vyplň a ulož své GitHub jméno a token."); return; }
+
+      const old = document.getElementById("stavitelAgp9MigratorModal");
+      if (old) old.remove();
+
+      const ov = document.createElement("div");
+      ov.id = "stavitelAgp9MigratorModal";
+      ov.style.cssText = "position:fixed;inset:0;z-index:999999;background:rgba(2,6,23,0.86);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;";
+      const card = document.createElement("div");
+      card.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:16px;max-width:860px;width:100%;max-height:92vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,0.75);color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,sans-serif;";
+
+      const hdr = document.createElement("div");
+      hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;";
+      const hTitle = document.createElement("div");
+      hTitle.textContent = "🔄 Migrace KMP projektů na Variantu 2 (AGP 9.5.3 + Gradle 9.9.3 + SDK 37.2)";
+      hTitle.style.cssText = "font-size:16.5px;font-weight:700;color:#f8fafc;";
+      const btnClose = document.createElement("button");
+      btnClose.type = "button"; btnClose.textContent = "✖ Zavřít";
+      btnClose.style.cssText = "padding:7px 12px;border-radius:9px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-size:12.5px;font-weight:600;cursor:pointer;";
+      btnClose.onclick = function() { ov.remove(); };
+      hdr.appendChild(hTitle); hdr.appendChild(btnClose); card.appendChild(hdr);
+
+      const statusLine = document.createElement("div");
+      statusLine.textContent = "⏳ Načítám seznam tvých repozitářů z GitHubu...";
+      statusLine.style.cssText = "font-size:13px;color:#93c5fd;margin-bottom:10px;";
+      card.appendChild(statusLine);
+
+      const listWrap = document.createElement("div");
+      listWrap.style.cssText = "background:#090d16;border:1px solid #334155;border-radius:10px;padding:10px;overflow-y:auto;max-height:44vh;margin-bottom:10px;display:flex;flex-direction:column;gap:6px;";
+      card.appendChild(listWrap);
+
+      const ctrlBox = document.createElement("div");
+      ctrlBox.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:#1e293b;border:1px solid #334155;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12.5px;";
+
+      const leftCtrl = document.createElement("div");
+      leftCtrl.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:12px;";
+      const lblRunCi = document.createElement("label");
+      lblRunCi.style.cssText = "display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;color:#fde68a;";
+      const chkRunCi = document.createElement("input");
+      chkRunCi.type = "checkbox";
+      chkRunCi.checked = false;
+      const spRunCi = document.createElement("span");
+      spRunCi.textContent = "⚡ Spustit hned po migraci build (vypnuto = tichý commit [skip ci])";
+      lblRunCi.appendChild(chkRunCi); lblRunCi.appendChild(spRunCi);
+      leftCtrl.appendChild(lblRunCi);
+
+      const selMode = document.createElement("select");
+      selMode.style.cssText = "padding:6px 9px;border-radius:7px;border:1px solid #475569;background:#0f172a;color:#e2e8f0;font-size:12px;";
+      const optBoth = document.createElement("option");
+      optBoth.value = "both"; optBoth.textContent = "Workflow: 🛠️ Android + iOS (bez obchodů)";
+      const optAnd = document.createElement("option");
+      optAnd.value = "android"; optAnd.textContent = "Workflow: 🤖 Pouze Android (rychlý test)";
+      selMode.appendChild(optBoth); selMode.appendChild(optAnd);
+      leftCtrl.appendChild(selMode);
+
+      const rightCtrl = document.createElement("div");
+      rightCtrl.style.cssText = "display:flex;gap:6px;";
+      const btnSelReady = document.createElement("button");
+      btnSelReady.type = "button"; btnSelReady.textContent = "☑️ Vybrat KMP k migraci";
+      btnSelReady.style.cssText = "padding:6px 10px;border-radius:7px;border:1px solid #475569;background:#0f172a;color:#cbd5e1;font-size:12px;cursor:pointer;";
+      const btnSelNone = document.createElement("button");
+      btnSelNone.type = "button"; btnSelNone.textContent = "⬜ Zrušit výběr";
+      btnSelNone.style.cssText = "padding:6px 10px;border-radius:7px;border:1px solid #475569;background:#0f172a;color:#cbd5e1;font-size:12px;cursor:pointer;";
+      rightCtrl.appendChild(btnSelReady); rightCtrl.appendChild(btnSelNone);
+      ctrlBox.appendChild(leftCtrl); ctrlBox.appendChild(rightCtrl);
+      card.appendChild(ctrlBox);
+
+      const logPre = document.createElement("pre");
+      logPre.textContent = "Připraveno ke skenování...";
+      logPre.style.cssText = "background:#090d16;border:1px solid #334155;border-radius:10px;padding:10px;color:#cbd5e1;font-family:Consolas,monospace;font-size:12px;line-height:1.45;overflow:auto;max-height:18vh;white-space:pre-wrap;margin:0 0 10px 0;";
+      card.appendChild(logPre);
+
+      const foot = document.createElement("div");
+      foot.style.cssText = "display:flex;justify-content:flex-end;gap:10px;";
+      const btnRunMig = document.createElement("button");
+      btnRunMig.type = "button";
+      btnRunMig.textContent = "🚀 Převést vybrané projekty na Variantu 2";
+      btnRunMig.disabled = true;
+      btnRunMig.style.cssText = "padding:11px 18px;border-radius:10px;border:1px solid #6366f1;background:rgba(99,102,241,0.28);color:#eef2ff;font-size:13.5px;font-weight:700;cursor:pointer;opacity:0.5;";
+      foot.appendChild(btnRunMig);
+      card.appendChild(foot);
+      ov.appendChild(card);
+      document.body.appendChild(ov);
+
+      const addModalLog = function(ln) {
+        logPre.textContent = logPre.textContent + NL + ln;
+        logPre.scrollTop = logPre.scrollHeight;
+      };
+
+      const scanned = [];
+      try {
+        let allRepos = [];
+        for (let pg = 1; isLt(pg, 4); pg++) {
+          const chunk = await migApi(tk, "/user/repos?per_page=100&affiliation=owner&sort=updated&page=" + pg);
+          if (!Array.isArray(chunk) || chunk.length === 0) break;
+          allRepos = allRepos.concat(chunk);
+          if (isLt(chunk.length, 100)) break;
+        }
+        const candidates = allRepos.filter(function(r) {
+          return r && r.name && !r.archived && String(r.owner && r.owner.login || "").toLowerCase() === own.toLowerCase() && !/^(stavitelaplikaci|ios-keys|stavitelpm)$/i.test(r.name);
+        });
+
+        logPre.textContent = "Nalezeno " + candidates.length + " uživatelských repozitářů (systémové repozitáře byly automaticky vyloučeny).";
+
+        for (let i = 0; isLt(i, candidates.length); i += 5) {
+          const batch = candidates.slice(i, i + 5);
+          statusLine.textContent = "🔎 Analyzuji strukturu projektů (" + Math.min(i + 5, candidates.length) + " / " + candidates.length + ")...";
+          await Promise.all(batch.map(async function(rp) {
+            const br = rp.default_branch || "main";
+            try {
+              const tr = await migApi(tk, "/repos/" + own + "/" + rp.name + "/git/trees/" + encodeURIComponent(br) + "?recursive=1", "GET", null, true);
+              if (!tr || !Array.isArray(tr.tree)) {
+                scanned.push({ repo: rp.name, branch: br, kind: "other", reason: "Prázdný repozitář" });
+                return;
+              }
+              const shaMap = new Map();
+              tr.tree.forEach(function(it) { if (it.type === "blob") shaMap.set(it.path, it.sha); });
+
+              const hasAndApp = shaMap.has("androidApp/build.gradle.kts");
+              const hasCompApp = shaMap.has("composeApp/build.gradle.kts");
+
+              if (hasAndApp && hasCompApp) {
+                const aTxt = await readRepoTextFile(tk, own, rp.name, shaMap, "androidApp/build.gradle.kts");
+                const mId = aTxt.match(/applicationId\s*=\s*["']([^"'$]+)["']/);
+                const wfTxt = await readRepoTextFile(tk, own, rp.name, shaMap, ".github/workflows/build.yml");
+                const mVer = wfTxt.match(/APP_VERSION:\s*["']?([0-9]+(?:\.[0-9]+)+)["']?/);
+                scanned.push({
+                  repo: rp.name,
+                  branch: br,
+                  kind: "migrated",
+                  appId: (mId && mId[1]) ? mId[1].trim() : ("cz.mares." + rp.name.toLowerCase()),
+                  appVer: (mVer && mVer[1]) ? mVer[1].trim() : "1.0",
+                  reason: "Již na Variantě 2 (:composeApp + :androidApp)"
+                });
+                return;
+              }
+
+              if (!hasCompApp) {
+                const reason = shaMap.has("main.py") ? "Windows 11 Python aplikace" : (shaMap.has("app/build.gradle.kts") ? "Čistý Android (:app)" : "Web / jiný projekt");
+                scanned.push({ repo: rp.name, branch: br, kind: "other", reason: reason });
+                return;
+              }
+
+              const compTxt = await readRepoTextFile(tk, own, rp.name, shaMap, "composeApp/build.gradle.kts");
+              const rootTxt = await readRepoTextFile(tk, own, rp.name, shaMap, "build.gradle.kts");
+              const wfTxt = await readRepoTextFile(tk, own, rp.name, shaMap, ".github/workflows/build.yml");
+              const tomlTxt = await readRepoTextFile(tk, own, rp.name, shaMap, "gradle/libs.versions.toml");
+
+              const isKmp = /multiplatform/.test(compTxt);
+              const isAndAppInComp = /com\.android\.application|androidApplication/.test(compTxt);
+              if (!isKmp || !isAndAppInComp) {
+                scanned.push({ repo: rp.name, branch: br, kind: "other", reason: "Jednoplatformní composeApp" });
+                return;
+              }
+
+              const mNs = compTxt.match(/namespace\s*=\s*["']([^"'$]+)["']/);
+              const mAid = compTxt.match(/applicationId\s*=\s*["']([^"'$]+)["']/);
+              const appId = ((mAid && mAid[1]) || (mNs && mNs[1]) || ("cz.mares." + rp.name.toLowerCase())).trim().replace(/\.shared$/i, "");
+              const appNamespace = ((mNs && mNs[1]) || appId).trim().replace(/\.shared$/i, "");
+              const mMin = compTxt.match(/minSdk\s*=\s*(\d+)/);
+              const minSdkVal = (mMin && mMin[1]) ? mMin[1] : "24";
+              const mVer = wfTxt.match(/APP_VERSION:\s*["']?([0-9]+(?:\.[0-9]+)+)["']?/);
+              const appVer = (mVer && mVer[1]) ? mVer[1].trim() : "1.0";
+              const mainActPaths = Array.from(shaMap.keys()).filter(function(p) {
+                return (p.indexOf("composeApp/src/androidMain/kotlin/") === 0 || p.indexOf("composeApp/src/androidMain/java/") === 0) && p.slice(-16) === "/MainActivity.kt";
+              });
+
+              const badges = [];
+              const warns = [];
+              if (compTxt.indexOf("androidx.credentials") !== -1) badges.push("🔑 CredentialManager 1.6.0");
+              if (/serialization/.test(compTxt) || /serialization/.test(rootTxt)) badges.push("📦 Serialization");
+              if (Array.from(shaMap.keys()).some(function(p) { return p.indexOf("composeApp/src/androidMain/assets/") === 0; })) badges.push("📁 Assets");
+              if (Array.from(shaMap.keys()).some(function(p) { return p.indexOf("composeApp/src/commonMain/composeResources/") === 0; })) warns.push("⚠️ composeResources (otestuj samostatně)");
+              if (mainActPaths.length === 0) warns.push("❌ Chybí MainActivity.kt");
+              else {
+                const maTxt = await readRepoTextFile(tk, own, rp.name, shaMap, mainActPaths[0]);
+                if (/\bactual\s+(?:fun|val|var|class|object|interface|typealias)\b/.test(maTxt)) {
+                  badges.push("✂️ Oddělím actual z MainActivity");
+                }
+              }
+
+              scanned.push({
+                repo: rp.name,
+                branch: br,
+                kind: mainActPaths.length === 0 ? "other" : "ready",
+                reason: mainActPaths.length === 0 ? "Chybí MainActivity.kt v androidMain" : "",
+                appId: appId,
+                appNamespace: appNamespace,
+                minSdkVal: minSdkVal,
+                appVer: appVer,
+                badges: badges,
+                warns: warns,
+                hasToml: Boolean(tomlTxt)
+              });
+            } catch (e) {
+              scanned.push({ repo: rp.name, branch: br, kind: "other", reason: "Chyba čtení: " + e.message });
+            }
+          }));
+        }
+
+        const orderWeight = { "ready": 0, "migrated": 1, "other": 2 };
+        scanned.sort(function(a, b) {
+          if (orderWeight[a.kind] !== orderWeight[b.kind]) return orderWeight[a.kind] - orderWeight[b.kind];
+          return a.repo.localeCompare(b.repo);
+        });
+
+        listWrap.innerHTML = "";
+        const checkMap = new Map();
+        const readyCnt = scanned.filter(function(x) { return x.kind === "ready"; }).length;
+        const migCnt = scanned.filter(function(x) { return x.kind === "migrated"; }).length;
+        statusLine.textContent = "✅ Skenování dokončeno: " + readyCnt + " KMP projektů připraveno k migraci | " + migCnt + " již na Variantě 2.";
+
+        scanned.forEach(function(item) {
+          const row = document.createElement("label");
+          row.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;border:1px solid " + (item.kind === "ready" ? "rgba(16,185,129,0.35)" : (item.kind === "migrated" ? "rgba(99,102,241,0.35)" : "#1e293b")) + ";background:" + (item.kind === "ready" ? "rgba(16,185,129,0.07)" : (item.kind === "migrated" ? "rgba(99,102,241,0.07)" : "rgba(15,23,42,0.5)")) + ";cursor:" + (item.kind === "other" ? "default" : "pointer") + ";opacity:" + (item.kind === "other" ? "0.55" : "1") + ";";
+
+          const left = document.createElement("div");
+          left.style.cssText = "display:flex;align-items:center;gap:9px;flex-wrap:wrap;";
+
+          if (item.kind !== "other") {
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.checked = false;
+            cb.onchange = function() {
+              const anySel = Array.from(checkMap.values()).some(function(c) { return c.checked; });
+              btnRunMig.disabled = !anySel;
+              btnRunMig.style.opacity = anySel ? "1" : "0.5";
+            };
+            checkMap.set(item.repo, cb);
+            left.appendChild(cb);
+          }
+
+          const nameSp = document.createElement("span");
+          nameSp.textContent = item.repo;
+          nameSp.style.cssText = "font-weight:700;font-size:13.5px;color:#f8fafc;";
+          left.appendChild(nameSp);
+
+          if (item.appId) {
+            const pkgSp = document.createElement("span");
+            pkgSp.textContent = "(" + item.appId + " • v" + item.appVer + ")";
+            pkgSp.style.cssText = "font-size:12px;color:#94a3b8;font-family:Consolas,monospace;";
+            left.appendChild(pkgSp);
+          }
+
+          (item.badges || []).forEach(function(b) {
+            const bEl = document.createElement("span");
+            bEl.textContent = b;
+            bEl.style.cssText = "font-size:11px;padding:2px 7px;border-radius:999px;background:rgba(59,130,246,0.18);color:#bfdbfe;";
+            left.appendChild(bEl);
+          });
+          (item.warns || []).forEach(function(w) {
+            const wEl = document.createElement("span");
+            wEl.textContent = w;
+            wEl.style.cssText = "font-size:11px;padding:2px 7px;border-radius:999px;background:rgba(245,158,11,0.22);color:#fde68a;";
+            left.appendChild(wEl);
+          });
+
+          const right = document.createElement("div");
+          right.style.cssText = "font-size:12px;font-weight:600;white-space:nowrap;color:" + (item.kind === "ready" ? "#6ee7b7" : (item.kind === "migrated" ? "#a5b4fc" : "#94a3b8")) + ";";
+          right.textContent = item.kind === "ready" ? "🟢 K migraci" : (item.kind === "migrated" ? "✅ Varianta 2 (obnovit build.yml)" : ("⚪ " + item.reason));
+
+          row.appendChild(left);
+          row.appendChild(right);
+          listWrap.appendChild(row);
+        });
+
+        const refreshMigBtn = function() {
+          const cnt = Array.from(checkMap.values()).filter(function(c) { return c.checked; }).length;
+          btnRunMig.disabled = (cnt === 0);
+          btnRunMig.style.opacity = (cnt === 0) ? "0.5" : "1";
+          btnRunMig.textContent = cnt ? ("🚀 Převést vybrané projekty (" + cnt + ") na Variantu 2") : "🚀 Převést vybrané projekty na Variantu 2";
+        };
+        checkMap.forEach(function(cb) { cb.addEventListener("change", refreshMigBtn); });
+
+        btnSelReady.onclick = function() {
+          scanned.forEach(function(it) {
+            const cb = checkMap.get(it.repo);
+            if (cb) cb.checked = (it.kind === "ready");
+          });
+          refreshMigBtn();
+        };
+        btnSelNone.onclick = function() {
+          checkMap.forEach(function(cb) { cb.checked = false; });
+          refreshMigBtn();
+        };
+
+        btnRunMig.onclick = async function() {
+          const picked = scanned.filter(function(it) {
+            const cb = checkMap.get(it.repo);
+            return cb && cb.checked;
+          });
+          if (picked.length === 0) return;
+
+          const runCiNow = chkRunCi.checked;
+          const incIos = (selMode.value === "both");
+          if (runCiNow && !isLt(picked.length, 4)) {
+            const sure = window.confirm("Máš zapnuté okamžité spuštění buildu pro " + picked.length + " projektů naráz. Chceš opravdu pokračovat (nebo raději nejdřív odškrtnout ⚡ Spustit build)?");
+            if (!sure) return;
+          }
+
+          btnRunMig.disabled = true;
+          btnRunMig.style.opacity = "0.5";
+          let okDone = 0;
+
+          for (let idx = 0; isLt(idx, picked.length); idx++) {
+            const item = picked[idx];
+            addModalLog("--------------------------------------------------");
+            addModalLog("🔄 [" + (idx + 1) + "/" + picked.length + "] Zpracovávám " + item.repo + "...");
+            try {
+              if (typeof ensureRepoVaultSecret === "function") {
+                await ensureRepoVaultSecret(own, item.repo, tk);
+              }
+
+              const refD = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/ref/heads/" + encodeURIComponent(item.branch));
+              const headSha = refD.object.sha;
+              const headCom = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/commits/" + headSha);
+              const fullTr = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/trees/" + headCom.tree.sha + "?recursive=1");
+              if (fullTr.truncated) throw new Error("Strom repozitáře je truncated – přeskočeno.");
+
+              const wfYaml = window.buildCzechUnifiedWorkflowYaml(item.repo, item.appId, item.appVer, false, incIos);
+
+              if (item.kind === "migrated") {
+                const bWf = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/blobs", "POST", { content: wfYaml, encoding: "utf-8" });
+                const trUp = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/trees", "POST", {
+                  base_tree: headCom.tree.sha,
+                  tree: [{ path: ".github/workflows/build.yml", mode: "100644", type: "blob", sha: bWf.sha }]
+                });
+                const msgUp = "Aktualizace build.yml pro Variantu 2 (AGP 9.5.3 + SDK 37.2)" + (runCiNow ? "" : " [skip ci]");
+                const cmUp = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/commits", "POST", { message: msgUp, tree: trUp.sha, parents: [headSha] });
+                await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/refs/heads/" + encodeURIComponent(item.branch), "PATCH", { sha: cmUp.sha, force: false });
+                if (runCiNow) {
+                  await new Promise(function(r) { setTimeout(r, 2000); });
+                  try { await migApi(tk, "/repos/" + own + "/" + item.repo + "/actions/workflows/build.yml/dispatches", "POST", { ref: item.branch }); } catch (_) {}
+                }
+                okDone++;
+                addModalLog("✅ " + item.repo + ": build.yml aktualizován" + (runCiNow ? " a build spuštěn!" : " ([skip ci])."));
+                continue;
+              }
+
+              const shaMap = new Map();
+              fullTr.tree.forEach(function(t) { if (t.type === "blob") shaMap.set(t.path, t.sha); });
+
+              const oldSettings = await readRepoTextFile(tk, own, item.repo, shaMap, "settings.gradle.kts");
+              const oldRoot = await readRepoTextFile(tk, own, item.repo, shaMap, "build.gradle.kts");
+              const oldComp = await readRepoTextFile(tk, own, item.repo, shaMap, "composeApp/build.gradle.kts");
+              const oldToml = await readRepoTextFile(tk, own, item.repo, shaMap, "gradle/libs.versions.toml");
+
+              const hasSer = /serialization/.test(oldComp) || /serialization/.test(oldRoot) || /serialization/.test(oldToml);
+              const hasGs = /google-services/.test(oldComp) || shaMap.has("composeApp/google-services.json");
+              const isMinify = /isMinifyEnabled\s*=\s*true/.test(oldComp);
+
+              let newSettings = oldSettings.trim();
+              if (!newSettings) {
+                newSettings = [
+                  'rootProject.name = "' + item.repo + '"',
+                  'enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")',
+                  "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }",
+                  "dependencyResolutionManagement { repositories { google(); mavenCentral() } }",
+                  'include(":composeApp")'
+                ].join(NL);
+              }
+              if (!/include\s*\([^)]*:androidApp/.test(newSettings)) {
+                newSettings = newSettings + NL + 'include(":androidApp")';
+              }
+              newSettings = newSettings + NL;
+
+              const newRoot = buildRootGradleV2(oldRoot, hasSer);
+              const newComp = transformComposeKtsToV2(oldComp, item.appNamespace, item.minSdkVal, hasSer);
+              const newAndApp = buildAndroidAppGradleV2(item.appNamespace, item.appId, item.minSdkVal, isMinify, hasGs);
+              const newGradleProps = [
+                "org.gradle.jvmargs=-Xmx4096M -Dfile.encoding=UTF-8",
+                "kotlin.code.style=official",
+                "android.useAndroidX=true",
+                "android.nonTransitiveRClass=true",
+                ""
+              ].join(NL);
+              const newWrapperProps = [
+                "distributionBase=GRADLE_USER_HOME",
+                "distributionPath=wrapper/dists",
+                "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.3-bin.zip",
+                "networkTimeout=10000",
+                "validateDistributionUrl=true",
+                "zipStoreBase=GRADLE_USER_HOME",
+                "zipStorePath=wrapper/dists",
+                ""
+              ].join(NL);
+
+              const treeMap = new Map();
+              let mainActSrcPath = "";
+
+              for (let ti = 0; isLt(ti, fullTr.tree.length); ti++) {
+                const it = fullTr.tree[ti];
+                if (it.type !== "blob") continue;
+                const p = it.path;
+                let dst = p;
+
+                if (p === "composeApp/src/androidMain/AndroidManifest.xml") {
+                  dst = "androidApp/src/main/AndroidManifest.xml";
+                } else if (p.indexOf("composeApp/src/androidMain/res/") === 0) {
+                  dst = "androidApp/src/main/res/" + p.slice("composeApp/src/androidMain/res/".length);
+                } else if (p.indexOf("composeApp/src/androidMain/assets/") === 0) {
+                  dst = "androidApp/src/main/assets/" + p.slice("composeApp/src/androidMain/assets/".length);
+                } else if (p.indexOf("composeApp/src/androidMain/jniLibs/") === 0) {
+                  dst = "androidApp/src/main/jniLibs/" + p.slice("composeApp/src/androidMain/jniLibs/".length);
+                } else if (p === "composeApp/google-services.json") {
+                  dst = "androidApp/google-services.json";
+                } else if (p === "composeApp/proguard-rules.pro") {
+                  dst = "androidApp/proguard-rules.pro";
+                } else if (p.indexOf("composeApp/src/androidMain/kotlin/") === 0 && p.slice(-16) === "/MainActivity.kt") {
+                  mainActSrcPath = p;
+                  dst = "androidApp/src/main/kotlin/" + p.slice("composeApp/src/androidMain/kotlin/".length);
+                } else if (p.indexOf("composeApp/src/androidMain/java/") === 0 && p.slice(-16) === "/MainActivity.kt") {
+                  mainActSrcPath = p;
+                  dst = "androidApp/src/main/java/" + p.slice("composeApp/src/androidMain/java/".length);
+                }
+
+                treeMap.set(dst, { path: dst, mode: it.mode || "100644", type: "blob", sha: it.sha });
+              }
+
+              const filesToWrite = [
+                { path: "settings.gradle.kts", content: newSettings },
+                { path: "build.gradle.kts", content: newRoot },
+                { path: "gradle.properties", content: newGradleProps },
+                { path: "gradle/wrapper/gradle-wrapper.properties", content: newWrapperProps },
+                { path: "composeApp/build.gradle.kts", content: newComp },
+                { path: "androidApp/build.gradle.kts", content: newAndApp },
+                { path: ".github/workflows/build.yml", content: wfYaml }
+              ];
+
+              if (oldToml) {
+                filesToWrite.push({ path: "gradle/libs.versions.toml", content: updateLibsVersionsToml(oldToml) });
+              }
+
+              // Pokud MainActivity.kt obsahovala i actual deklarace, čistě je oddělíme
+              if (mainActSrcPath) {
+                const maContent = await readRepoTextFile(tk, own, item.repo, shaMap, mainActSrcPath);
+                if (/\bactual\s+(?:fun|val|var|class|object|interface|typealias)\b/.test(maContent)) {
+                  const maBlk = findBalancedBlock(maContent, /(?:\b(?:public|internal|open)\s+)*\bclass\s+MainActivity\b[^{]*\{/);
+                  if (maBlk) {
+                    const hdrLines = maContent.split(NL).filter(function(l) {
+                      const t = l.trim();
+                      return t.indexOf("package ") === 0 || t.indexOf("import ") === 0;
+                    }).join(NL);
+                    const onlyMainAct = hdrLines + NL + NL + maBlk.full + NL;
+                    const remainActuals = (maContent.slice(0, maBlk.start) + NL + maContent.slice(maBlk.end)).trim() + NL;
+                    const dstMainPath = mainActSrcPath.indexOf("composeApp/src/androidMain/kotlin/") === 0
+                      ? ("androidApp/src/main/kotlin/" + mainActSrcPath.slice("composeApp/src/androidMain/kotlin/".length))
+                      : ("androidApp/src/main/java/" + mainActSrcPath.slice("composeApp/src/androidMain/java/".length));
+                    const actualsPath = mainActSrcPath.replace(/\/MainActivity\.kt$/, "/PlatformActuals.android.kt");
+                    filesToWrite.push({ path: dstMainPath, content: onlyMainAct });
+                    filesToWrite.push({ path: actualsPath, content: remainActuals });
+                  }
+                }
+              }
+
+              for (let fi = 0; isLt(fi, filesToWrite.length); fi++) {
+                const bl = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/blobs", "POST", { content: filesToWrite[fi].content, encoding: "utf-8" });
+                treeMap.set(filesToWrite[fi].path, { path: filesToWrite[fi].path, mode: "100644", type: "blob", sha: bl.sha });
+              }
+
+              if (!treeMap.has("androidApp/src/main/AndroidManifest.xml") || !treeMap.has("androidApp/build.gradle.kts")) {
+                throw new Error("Kontrola stromu selhala (chybí AndroidManifest.xml nebo androidApp/build.gradle.kts).");
+              }
+
+              const newTree = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/trees", "POST", { tree: Array.from(treeMap.values()) });
+              const cMsg = "Migrace KMP na Variantu 2 (:composeApp + :androidApp, AGP 9.5.3, Gradle 9.9.3, SDK 37.2)" + (runCiNow ? "" : " [skip ci]");
+              const newCom = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/commits", "POST", {
+                message: cMsg,
+                tree: newTree.sha,
+                parents: [headSha]
+              });
+              await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/refs/heads/" + encodeURIComponent(item.branch), "PATCH", { sha: newCom.sha, force: false });
+
+              if (runCiNow) {
+                await new Promise(function(r) { setTimeout(r, 2500); });
+                const runsAfter = await migApi(tk, "/repos/" + own + "/" + item.repo + "/actions/runs?per_page=2&_cb=" + Date.now(), "GET", null, true);
+                const latestRun = runsAfter && runsAfter.workflow_runs && runsAfter.workflow_runs[0];
+                if (!latestRun || latestRun.head_sha !== newCom.sha) {
+                  try { await migApi(tk, "/repos/" + own + "/" + item.repo + "/actions/workflows/build.yml/dispatches", "POST", { ref: item.branch }); } catch (_) {}
+                }
+              }
+
+              item.kind = "migrated";
+              okDone++;
+              const msgOk = "✅ " + item.repo + " převeden na Variantu 2 (" + newCom.sha.slice(0, 7) + ")" + (runCiNow ? " — build běží na GitHubu!" : " [skip ci]");
+              addModalLog(msgOk);
+              if (typeof window.log === "function") window.log(msgOk, "ok");
+            } catch (err) {
+              addModalLog("❌ Chyba u " + item.repo + ": " + err.message);
+              if (typeof window.log === "function") window.log("❌ Migrace " + item.repo + " selhala: " + err.message, "err");
+            }
+          }
+
+          statusLine.textContent = "🎉 Hotovo! Úspěšně převedeno: " + okDone + " / " + picked.length + " projektů.";
+          if (picked.length === 1 && okDone === 1) {
+            const pSel = document.getElementById("projectSelect");
+            if (pSel) {
+              pSel.value = picked[0].repo;
+              pSel.dispatchEvent(new Event("change"));
+            }
+          }
+          checkMap.forEach(function(cb) { cb.checked = false; });
+          refreshMigBtn();
+        };
+      } catch (err) {
+        statusLine.textContent = "❌ Chyba skenování: " + err.message;
+        addModalLog("❌ " + err.message);
+      }
+    };
+
+    function mountMigratorButton() {
+      const docBtn = document.getElementById("btnDiagnoseBuildError");
+      const checkBtn = document.getElementById("btnCheckStoresStatus");
+      const container = (docBtn && docBtn.parentElement) || (checkBtn && checkBtn.parentElement) || Array.from(document.querySelectorAll(".tools-buttons"))[1];
+      if (!container) return;
+      container.style.flexWrap = "wrap";
+      let btn = document.getElementById("btnOpenAgp9Migrator");
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.id = "btnOpenAgp9Migrator";
+        btn.type = "button";
+        btn.className = "btn-secondary";
+        if (docBtn) container.insertBefore(btn, docBtn);
+        else if (checkBtn) container.insertBefore(btn, checkBtn);
+        else container.appendChild(btn);
+      }
+      btn.style.cssText = "flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:2px;background:rgba(99,102,241,0.18);border:1px solid rgba(129,140,248,0.58);color:#e0e7ff;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;";
+      btn.textContent = "🔄 Migrace KMP na AGP 9.5 (Varianta 2)";
+      btn.onclick = function() { window.openAgp9MigratorModal(); };
+    }
+
+    mountMigratorButton();
+    setTimeout(mountMigratorButton, 400);
   })();
 </script>
 </body></html>
