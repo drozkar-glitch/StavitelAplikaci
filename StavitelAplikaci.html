@@ -7953,4 +7953,514 @@ jobs:
     setTimeout(function() { mountDoctorButton(); renderPreflightBox(); }, 350);
   })();
 </script>
+<script id="longFileAssemblerScript">
+/* === STAVITEL_LONG_FILE_ASSEMBLER_V1 === */
+(function installLongFileAssemblerV1() {
+    const SL = String.fromCharCode(47);
+    const NL = String.fromCharCode(10);
+    const CR = String.fromCharCode(13);
+    const BT3 = String.fromCharCode(96).repeat(3);
+    const EQ3 = "=".repeat(3);
+    const DB_NAME = "stavitel_long_parts_db";
+    const STORE_NAME = "assembled_files";
+    const LS_FALLBACK_KEY = "stavitel_long_parts_fallback_v1";
+    const LS_AUTODL_TXT_KEY = "stavitel_part_autodl_txt";
+    const LS_AUTOPROJ_KEY = "stavitel_part_autoproj";
+
+    function isLt(a, b) { return String(a - b).charAt(0) === "-"; }
+
+    const stateMap = window.__stavitelLongPartsMap || (window.__stavitelLongPartsMap = {});
+    let dbInstance = null;
+
+    function getAutoDlTxt() { const v = localStorage.getItem(LS_AUTODL_TXT_KEY); return v === null ? true : v === "true"; }
+    function setAutoDlTxt(v) { localStorage.setItem(LS_AUTODL_TXT_KEY, v ? "true" : "false"); }
+    function getAutoProj() { return localStorage.getItem(LS_AUTOPROJ_KEY) === "true"; }
+    function setAutoProj(v) { localStorage.setItem(LS_AUTOPROJ_KEY, v ? "true" : "false"); }
+
+    function openPartsDb() {
+      if (dbInstance) return Promise.resolve(dbInstance);
+      return new Promise(function(resolve) {
+        if (typeof indexedDB === "undefined") { resolve(null); return; }
+        try {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = function(e) {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "filePath" });
+          };
+          req.onsuccess = function(e) { dbInstance = e.target.result; resolve(dbInstance); };
+          req.onerror = function() { resolve(null); };
+        } catch (_) { resolve(null); }
+      });
+    }
+
+    function saveFallbackLs() {
+      try { localStorage.setItem(LS_FALLBACK_KEY, JSON.stringify(stateMap)); } catch (_) {}
+    }
+
+    async function persistEntry(entry) {
+      const db = await openPartsDb();
+      if (db) {
+        try {
+          await new Promise(function(res, rej) {
+            const tx = db.transaction(STORE_NAME, "readwrite");
+            tx.objectStore(STORE_NAME).put(entry);
+            tx.oncomplete = function() { res(); };
+            tx.onerror = function() { rej(tx.error); };
+          });
+          return;
+        } catch (_) {}
+      }
+      saveFallbackLs();
+    }
+
+    async function removePersistedEntry(filePath) {
+      const db = await openPartsDb();
+      if (db) {
+        try {
+          await new Promise(function(res) {
+            const tx = db.transaction(STORE_NAME, "readwrite");
+            tx.objectStore(STORE_NAME).delete(filePath);
+            tx.oncomplete = function() { res(); };
+            tx.onerror = function() { res(); };
+          });
+        } catch (_) {}
+      }
+      saveFallbackLs();
+    }
+
+    async function clearAllPersistedEntries() {
+      const db = await openPartsDb();
+      if (db) {
+        try {
+          await new Promise(function(res) {
+            const tx = db.transaction(STORE_NAME, "readwrite");
+            tx.objectStore(STORE_NAME).clear();
+            tx.oncomplete = function() { res(); };
+            tx.onerror = function() { res(); };
+          });
+        } catch (_) {}
+      }
+      try { localStorage.removeItem(LS_FALLBACK_KEY); } catch (_) {}
+    }
+
+    async function loadPersistedEntries() {
+      try {
+        const rawLs = localStorage.getItem(LS_FALLBACK_KEY);
+        if (rawLs) {
+          const parsed = JSON.parse(rawLs);
+          if (parsed && typeof parsed === "object") {
+            Object.keys(parsed).forEach(function(k) { if (parsed[k] && parsed[k].filePath) stateMap[k] = parsed[k]; });
+          }
+        }
+      } catch (_) {}
+      const db = await openPartsDb();
+      if (db) {
+        try {
+          const items = await new Promise(function(res) {
+            const tx = db.transaction(STORE_NAME, "readonly");
+            const req = tx.objectStore(STORE_NAME).getAll();
+            req.onsuccess = function() { res(req.result || []); };
+            req.onerror = function() { res([]); };
+          });
+          items.forEach(function(it) { if (it && it.filePath) stateMap[it.filePath] = it; });
+        } catch (_) {}
+      }
+      renderAssemblerPanel();
+    }
+
+    function isEntryComplete(entry) {
+      if (!entry || !entry.totalParts || isLt(entry.totalParts, 1)) return false;
+      for (let i = 1; !isLt(entry.totalParts, i); i++) {
+        if (typeof entry.parts[String(i)] !== "string") return false;
+      }
+      return true;
+    }
+
+    function getMissingPartNumbers(entry) {
+      const miss = [];
+      if (!entry || !entry.totalParts) return miss;
+      for (let i = 1; !isLt(entry.totalParts, i); i++) {
+        if (typeof entry.parts[String(i)] !== "string") miss.push(i);
+      }
+      return miss;
+    }
+
+    function joinAssembledContent(entry) {
+      if (!isEntryComplete(entry)) return null;
+      const chunks = [];
+      for (let i = 1; !isLt(entry.totalParts, i); i++) chunks.push(entry.parts[String(i)]);
+      return chunks.join(NL);
+    }
+
+    function toTxtFilename(filePath) {
+      const base = String(filePath || "soubor").split(SL).pop() || "soubor";
+      const dotIdx = base.lastIndexOf(".");
+      return (dotIdx !== -1 && dotIdx !== 0) ? (base.slice(0, dotIdx) + ".txt") : (base + ".txt");
+    }
+
+    function toOriginalFilename(filePath) {
+      return String(filePath || "soubor.txt").split(SL).pop() || "soubor.txt";
+    }
+
+    function validateSyntaxQuick(filePath, fullCode) {
+      const low = String(filePath || "").toLowerCase();
+      if (low.endsWith(".json")) {
+        try { JSON.parse(fullCode); return { ok: true, label: "✔ JSON OK" }; }
+        catch (e) { return { ok: false, label: "⚠ JSON chyba: " + e.message }; }
+      }
+      if (low.endsWith(".js") && !/^\s*(?:import|export)\b/m.test(fullCode)) {
+        try { new Function(fullCode); return { ok: true, label: "✔ JS syntaxe OK" }; }
+        catch (e) { if (!(e instanceof EvalError)) return { ok: false, label: "⚠ JS syntaxe: " + e.message }; }
+      }
+      return null;
+    }
+
+    function triggerTextDownload(text, downloadName) {
+      const useCrlf = /\.(?:bat|cmd|ahk)$/i.test(downloadName);
+      const outText = useCrlf ? text.split(NL).join(CR + NL) : text;
+      const blob = new Blob([outText], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = downloadName;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function() { URL.revokeObjectURL(url); }, 12000);
+    }
+
+    function insertEntryIntoProject(filePath) {
+      const entry = stateMap[filePath];
+      const full = joinAssembledContent(entry);
+      if (full === null || filePath.indexOf("iosApp/signing/") === 0 || typeof stagedFiles === "undefined") return false;
+      stagedFiles[filePath] = full.replace(/\s+$/, "") + NL;
+      if (typeof window.detectProjectFromFiles === "function" && typeof window.getActiveProjectName === "function") {
+        const det = window.detectProjectFromFiles(stagedFiles);
+        const act = window.getActiveProjectName();
+        if (det && typeof isSameOrLinkedProject === "function" && !isSameOrLinkedProject(det, act)) {
+          if (det.matchedKnown) {
+            const sel = document.getElementById("projectSelect");
+            if (sel) { sel.value = det.matchedKnown; if (typeof onProjectSelectChange === "function") onProjectSelectChange(); }
+          } else if (document.getElementById("projectSelect") && document.getElementById("projectSelect").value === "__NEW__") {
+            const rn = document.getElementById("repoName");
+            if (rn) { rn.value = det.display.replace(/\s+/g, ""); if (typeof onNewRepoNameInput === "function") onNewRepoNameInput(); }
+          }
+        }
+      }
+      if (typeof window.renderFileList === "function") window.renderFileList();
+      if (typeof window.updateDetectedProjectStatus === "function") window.updateDetectedProjectStatus();
+      if (typeof window.renderStavitelPreflightBox === "function") window.renderStavitelPreflightBox();
+      if (typeof window.log === "function") window.log('📦 Složený soubor "' + filePath + '" byl vložen do paměti projektu v Kroku 3.', "ok");
+      return true;
+    }
+
+    function installStylesAndLabels() {
+      let st = document.getElementById("stavitelLongAssemblerCss");
+      if (!st) { st = document.createElement("style"); st.id = "stavitelLongAssemblerCss"; document.head.appendChild(st); }
+      st.textContent = [
+        "#longFileAssemblerPanel { background: #090d16; border: 1px solid #334155; border-radius: 10px; padding: 12px 14px; margin: 10px 0 14px 0; }",
+        "#longFileAssemblerPanel .lfa-hdr { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 9px; border-bottom: 1px solid rgba(148,163,184,0.18); margin-bottom: 10px; }",
+        "#longFileAssemblerPanel .lfa-title { font-size: 13.5px; font-weight: 700; color: #f8fafc; display: flex; align-items: center; gap: 8px; }",
+        "#longFileAssemblerPanel .lfa-opts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }",
+        "#longFileAssemblerPanel .lfa-chk { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #cbd5e1; cursor: pointer; user-select: none; margin: 0; }",
+        "#longFileAssemblerPanel .lfa-chk input { width: auto; margin: 0; padding: 0; accent-color: #10b981; }",
+        "#longFileAssemblerPanel .lfa-card { background: #0f172a; border: 1px solid #334155; border-radius: 9px; padding: 10px 12px; margin-bottom: 8px; }",
+        "#longFileAssemblerPanel .lfa-card:last-child { margin-bottom: 0; }",
+        "#longFileAssemblerPanel .lfa-card.done { border-color: rgba(16,185,129,0.55); background: rgba(16,185,129,0.07); }",
+        "#longFileAssemblerPanel .lfa-card.trunc { border-color: rgba(239,68,68,0.6); background: rgba(239,68,68,0.08); }",
+        "#longFileAssemblerPanel .lfa-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 7px; }",
+        "#longFileAssemblerPanel .lfa-fname { font-family: Consolas, monospace; font-size: 13.5px; font-weight: 700; color: #f8fafc; word-break: break-all; }",
+        "#longFileAssemblerPanel .lfa-stat { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 10px; }",
+        "#longFileAssemblerPanel .lfa-stat.wait { background: rgba(245,158,11,0.16); color: #fde68a; border: 1px solid rgba(245,158,11,0.4); }",
+        "#longFileAssemblerPanel .lfa-stat.ok { background: rgba(16,185,129,0.18); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.45); }",
+        "#longFileAssemblerPanel .lfa-stat.err { background: rgba(239,68,68,0.18); color: #fecaca; border: 1px solid rgba(239,68,68,0.48); }",
+        "#longFileAssemblerPanel .lfa-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }",
+        "#longFileAssemblerPanel .lfa-pill { font-family: Consolas, monospace; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 6px; }",
+        "#longFileAssemblerPanel .lfa-pill.got { background: rgba(16,185,129,0.2); color: #34d399; border: 1px solid rgba(16,185,129,0.42); }",
+        "#longFileAssemblerPanel .lfa-pill.miss { background: rgba(148,163,184,0.1); color: #94a3b8; border: 1px dashed rgba(148,163,184,0.35); }",
+        "#longFileAssemblerPanel .lfa-pill.bad { background: rgba(239,68,68,0.22); color: #fca5a5; border: 1px solid rgba(239,68,68,0.55); }",
+        "#longFileAssemblerPanel .lfa-actions { display: flex; flex-wrap: wrap; gap: 7px; }",
+        "#longFileAssemblerPanel .lfa-actions button { padding: 7px 11px; font-size: 12.5px; border-radius: 7px; font-weight: 600; }"
+      ].join(NL);
+
+      const rawEl = document.getElementById("rawInput");
+      if (rawEl) {
+        rawEl.placeholder = "Vlož zkopírovanou odpověď... Soubory (" + EQ3 + "FILE: ..." + EQ3 + "), dlouhé soubory na části (" + EQ3 + "PART: soubor [1/N]" + EQ3 + ") i servisní příkazy (" + EQ3 + "STAVITEL_RUN" + EQ3 + ") se zpracují automaticky ihned po vložení.";
+        const stepCard = rawEl.closest(".step-card");
+        const sub = stepCard ? stepCard.querySelector(".step-subtitle") : null;
+        if (sub) sub.textContent = "Podporuje " + EQ3 + "FILE: ..." + EQ3 + ", " + EQ3 + "PART: ... [1/N]" + EQ3 + ", " + EQ3 + "STAVITEL_RUN" + EQ3 + " i " + EQ3 + "STAVITEL_PATCH" + EQ3;
+      }
+    }
+
+    function ensurePanelEl() {
+      let panel = document.getElementById("longFileAssemblerPanel");
+      if (panel) return panel;
+      const fl = document.getElementById("fileList");
+      const filesPanel = document.querySelector(".files-panel") || (fl ? fl.parentElement : null);
+      if (!filesPanel || !filesPanel.parentElement) return null;
+      panel = document.createElement("div");
+      panel.id = "longFileAssemblerPanel";
+      panel.className = "hidden";
+      filesPanel.parentElement.insertBefore(panel, filesPanel);
+      return panel;
+    }
+
+    function renderAssemblerPanel() {
+      const panel = ensurePanelEl();
+      if (!panel) return;
+      const keys = Object.keys(stateMap).sort(function(a, b) { return ((stateMap[b] && stateMap[b].updatedAt) || 0) - ((stateMap[a] && stateMap[a].updatedAt) || 0); });
+      if (keys.length === 0) { panel.className = "hidden"; panel.innerHTML = ""; return; }
+      panel.className = ""; panel.innerHTML = "";
+
+      const hdr = document.createElement("div"); hdr.className = "lfa-hdr";
+      const title = document.createElement("div"); title.className = "lfa-title";
+      title.textContent = "🧩 Skládač dlouhých souborů (" + keys.length + ")";
+      hdr.appendChild(title);
+
+      const opts = document.createElement("div"); opts.className = "lfa-opts";
+      function makeToggle(txt, tip, init, onChg) {
+        const lbl = document.createElement("label"); lbl.className = "lfa-chk"; lbl.title = tip;
+        const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = init;
+        cb.onchange = function() { onChg(cb.checked); };
+        const sp = document.createElement("span"); sp.textContent = txt;
+        lbl.appendChild(cb); lbl.appendChild(sp);
+        return lbl;
+      }
+      opts.appendChild(makeToggle("⚡ Auto-stáhnout .TXT", "Po vložení posledního dílu automaticky stáhne spojený soubor jako .TXT a zkopíruje ho do schránky", getAutoDlTxt(), setAutoDlTxt));
+      opts.appendChild(makeToggle("📦 Auto do projektu", "Po složení všech dílů soubor rovnou vloží i do paměti projektu níže", getAutoProj(), setAutoProj));
+
+      const btnClrAll = document.createElement("button");
+      btnClrAll.type = "button"; btnClrAll.className = "btn-danger";
+      btnClrAll.style.cssText = "padding:5px 10px;font-size:12px;";
+      btnClrAll.textContent = "🗑️ Vyčistit skládač";
+      btnClrAll.onclick = async function() {
+        Object.keys(stateMap).forEach(function(k) { delete stateMap[k]; });
+        await clearAllPersistedEntries();
+        renderAssemblerPanel();
+        if (typeof window.log === "function") window.log("🗑️ Skládač dlouhých souborů byl vyčištěn.", "warn");
+      };
+      opts.appendChild(btnClrAll);
+      hdr.appendChild(opts);
+      panel.appendChild(hdr);
+
+      keys.forEach(function(fpath) {
+        const entry = stateMap[fpath];
+        if (!entry) return;
+        const done = isEntryComplete(entry);
+        const missing = getMissingPartNumbers(entry);
+        const truncObj = entry.truncatedParts || {};
+        const truncNums = Object.keys(truncObj).filter(function(k) { return truncObj[k] && typeof entry.parts[k] !== "string"; });
+        const gotCount = entry.totalParts - missing.length;
+
+        const card = document.createElement("div");
+        card.className = "lfa-card" + (done ? " done" : (truncNums.length !== 0 ? " trunc" : ""));
+
+        const top = document.createElement("div"); top.className = "lfa-card-top";
+        const fnEl = document.createElement("div"); fnEl.className = "lfa-fname"; fnEl.textContent = fpath;
+        top.appendChild(fnEl);
+
+        const statEl = document.createElement("span");
+        let fullCode = null;
+        if (done) {
+          fullCode = joinAssembledContent(entry);
+          const lineCnt = fullCode.split(NL).length;
+          const kb = (new Blob([fullCode]).size / 1024).toFixed(1).replace(".", ",");
+          const syn = validateSyntaxQuick(fpath, fullCode);
+          if (syn && !syn.ok) { statEl.className = "lfa-stat err"; statEl.textContent = syn.label; }
+          else { statEl.className = "lfa-stat ok"; statEl.textContent = "✅ Kompletní (" + entry.totalParts + SL + entry.totalParts + " • " + lineCnt + " řádků • " + kb + " KB" + (syn ? " • " + syn.label : "") + ")"; }
+        } else if (truncNums.length !== 0) {
+          statEl.className = "lfa-stat err";
+          statEl.textContent = "❌ Díl " + truncNums.join(", ") + SL + entry.totalParts + " uříznut bez END_PART — vyžádej znovu";
+        } else {
+          statEl.className = "lfa-stat wait";
+          statEl.textContent = "⏳ Složeno " + gotCount + SL + entry.totalParts + " — chybí díl: " + missing.join(", ");
+        }
+        top.appendChild(statEl);
+        card.appendChild(top);
+
+        const pills = document.createElement("div"); pills.className = "lfa-pills";
+        for (let i = 1; !isLt(entry.totalParts, i); i++) {
+          const k = String(i);
+          const pSpan = document.createElement("span");
+          if (typeof entry.parts[k] === "string") {
+            pSpan.className = "lfa-pill got"; pSpan.textContent = i + SL + entry.totalParts + " ✓";
+            pSpan.title = "Díl " + i + " uložen (" + entry.parts[k].split(NL).length + " řádků)";
+          } else if (truncObj[k]) {
+            pSpan.className = "lfa-pill bad"; pSpan.textContent = i + SL + entry.totalParts + " ❌ uříznuto";
+            pSpan.title = "Díl " + i + " nebyl ukončen značkou END_PART";
+          } else {
+            pSpan.className = "lfa-pill miss"; pSpan.textContent = i + SL + entry.totalParts + " …";
+            pSpan.title = "Čeká na vložení dílu " + i;
+          }
+          pills.appendChild(pSpan);
+        }
+        card.appendChild(pills);
+
+        const acts = document.createElement("div"); acts.className = "lfa-actions";
+        if (done && fullCode !== null) {
+          const txtName = toTxtFilename(fpath);
+          const origName = toOriginalFilename(fpath);
+
+          const btnTxt = document.createElement("button");
+          btnTxt.type = "button"; btnTxt.style.cssText = "background:#059669;color:#ffffff;";
+          btnTxt.textContent = "📄 Stáhnout .TXT (" + txtName + ")";
+          btnTxt.onclick = function() { triggerTextDownload(fullCode, txtName); if (typeof window.log === "function") window.log('📄 Stažen spojený soubor "' + txtName + '".', "ok"); };
+          acts.appendChild(btnTxt);
+
+          if (origName.toLowerCase() !== txtName.toLowerCase()) {
+            const btnOrig = document.createElement("button");
+            btnOrig.type = "button"; btnOrig.className = "btn-secondary";
+            btnOrig.textContent = "💾 Stáhnout originál (" + origName + ")";
+            btnOrig.onclick = function() { triggerTextDownload(fullCode, origName); if (typeof window.log === "function") window.log('💾 Stažen spojený soubor "' + origName + '".', "ok"); };
+            acts.appendChild(btnOrig);
+          }
+
+          const btnCopy = document.createElement("button");
+          btnCopy.type = "button"; btnCopy.className = "btn-secondary";
+          btnCopy.textContent = "📋 Kopírovat kód";
+          btnCopy.onclick = async function() {
+            try { await navigator.clipboard.writeText(fullCode); btnCopy.textContent = "✅ Zkopírováno!"; setTimeout(function() { btnCopy.textContent = "📋 Kopírovat kód"; }, 1400); }
+            catch (_) { btnCopy.textContent = "⚠ Nelze do schránky"; }
+          };
+          acts.appendChild(btnCopy);
+
+          const btnStage = document.createElement("button");
+          btnStage.type = "button"; btnStage.className = "btn-secondary";
+          btnStage.style.cssText = "border-color:rgba(59,130,246,0.55);color:#93c5fd;";
+          btnStage.textContent = "📦 Vložit do projektu";
+          btnStage.onclick = function() { if (insertEntryIntoProject(fpath)) { btnStage.textContent = "✅ V paměti projektu"; setTimeout(function() { btnStage.textContent = "📦 Vložit do projektu"; }, 1400); } };
+          acts.appendChild(btnStage);
+        }
+
+        const btnDel = document.createElement("button");
+        btnDel.type = "button"; btnDel.className = "btn-danger";
+        btnDel.textContent = done ? "🗑️ Zavřít / smazat" : "🗑️ Zrušit skládání";
+        btnDel.onclick = async function() { delete stateMap[fpath]; await removePersistedEntry(fpath); renderAssemblerPanel(); };
+        acts.appendChild(btnDel);
+
+        card.appendChild(acts);
+        panel.appendChild(card);
+      });
+    }
+
+    function parsePartBlocksFromRaw(raw) {
+      const hdrRe = new RegExp(EQ3 + "PART:\\s*([^\\r\\n=]+?)\\s*(?:\\[|\\(|\\s)(\\d+)\\s*" + SL + "\\s*(\\d+)(?:\\]|\\))?\\s*" + EQ3, "g");
+      const endRe = new RegExp("(?:^|\\r?\\n)[ \\t]*" + EQ3 + "END_PART" + EQ3 + "[ \\t]*(?=\\r?\\n|$)");
+      const fenceRe = new RegExp("^" + BT3 + "[a-zA-Z0-9_-]*\\n([\\s\\S]*)\\n" + BT3 + "[ \\t]*$");
+      const headers = [];
+      let hm;
+      while ((hm = hdrRe.exec(raw)) !== null) {
+        headers.push({ filePath: hm[1].trim().replace(new RegExp("^" + SL + "+"), ""), partNum: parseInt(hm[2], 10), totalParts: parseInt(hm[3], 10), start: hm.index, afterHdr: hm.index + hm[0].length });
+      }
+      const validParts = [], truncatedParts = [], spans = [];
+      for (let i = 0; i !== headers.length; i++) {
+        const h = headers[i];
+        const limit = (i + 1 !== headers.length) ? headers[i + 1].start : raw.length;
+        const nlMatch = /^[ \t]*\r?\n/.exec(raw.slice(h.afterHdr, limit));
+        if (!nlMatch) { truncatedParts.push(h); spans.push([h.start, limit]); continue; }
+        const bodyStart = h.afterHdr + nlMatch[0].length;
+        const sub = raw.slice(bodyStart, limit);
+        const endMatch = endRe.exec(sub);
+        if (!endMatch) { truncatedParts.push(h); spans.push([h.start, limit]); continue; }
+        let body = sub.slice(0, endMatch.index).split(CR + NL).join(NL);
+        const fenceMatch = fenceRe.exec(body);
+        if (fenceMatch) body = fenceMatch[1];
+        validParts.push({ filePath: h.filePath, partNum: h.partNum, totalParts: h.totalParts, body: body });
+        spans.push([h.start, bodyStart + endMatch.index + endMatch[0].length]);
+      }
+      let remaining = raw;
+      for (let s = spans.length - 1; !isLt(s, 0); s--) remaining = remaining.slice(0, spans[s][0]) + remaining.slice(spans[s][1]);
+      return { headersCount: headers.length, validParts: validParts, truncatedParts: truncatedParts, remaining: remaining };
+    }
+
+    const M_PART_PREFIX = EQ3 + "PART:";
+    const M_OTHER_MARKERS = [EQ3 + "FILE:", EQ3 + "STAVITEL_RUN" + EQ3, EQ3 + "STAVITEL_PATCH" + EQ3];
+
+    const prevHandlePaste = window.__preLongPartHandlePaste || window.handlePasteInput;
+    if (typeof prevHandlePaste === "function") {
+      window.__preLongPartHandlePaste = prevHandlePaste;
+      window.handlePasteInput = async function() {
+        const rawEl = document.getElementById("rawInput");
+        const raw = rawEl ? String(rawEl.value || "") : "";
+        if (!raw || raw.indexOf(M_PART_PREFIX) === -1) return await prevHandlePaste.apply(this, arguments);
+
+        const parsed = parsePartBlocksFromRaw(raw);
+        if (parsed.headersCount === 0) return;
+
+        const newlyCompleted = [];
+        for (let i = 0; i !== parsed.validParts.length; i++) {
+          const vp = parsed.validParts[i];
+          if (!vp.filePath || isLt(vp.partNum, 1) || isLt(vp.totalParts, vp.partNum)) continue;
+          let entry = stateMap[vp.filePath];
+          const wasAlreadyComplete = isEntryComplete(entry);
+          if (!entry || entry.totalParts !== vp.totalParts || (wasAlreadyComplete && vp.partNum === 1)) {
+            entry = { filePath: vp.filePath, totalParts: vp.totalParts, parts: {}, truncatedParts: {}, updatedAt: Date.now() };
+            stateMap[vp.filePath] = entry;
+          }
+          const wasCompleteBeforeSave = isEntryComplete(entry);
+          entry.parts[String(vp.partNum)] = vp.body;
+          if (entry.truncatedParts) delete entry.truncatedParts[String(vp.partNum)];
+          entry.updatedAt = Date.now();
+          await persistEntry(entry);
+
+          const nowComplete = isEntryComplete(entry);
+          const missing = getMissingPartNumbers(entry);
+          if (typeof window.log === "function") {
+            if (nowComplete) {
+              const fullTxt = joinAssembledContent(entry);
+              window.log('🎉 Díl ' + vp.partNum + SL + vp.totalParts + ' uložen — soubor "' + vp.filePath + '" je KOMPLETNĚ SLOŽEN (' + fullTxt.split(NL).length + ' řádků)!', "ok");
+            } else {
+              window.log('🧩 Uložen díl ' + vp.partNum + SL + vp.totalParts + ' souboru "' + vp.filePath + '" (zbývá: ' + missing.join(", ") + ').', "ok");
+            }
+          }
+          if (nowComplete && !wasCompleteBeforeSave) newlyCompleted.push(vp.filePath);
+        }
+
+        if (parsed.truncatedParts.length !== 0) {
+          for (let t = 0; t !== parsed.truncatedParts.length; t++) {
+            const tp = parsed.truncatedParts[t];
+            if (!tp.filePath) continue;
+            let entry = stateMap[tp.filePath];
+            if (!entry || entry.totalParts !== tp.totalParts) {
+              entry = { filePath: tp.filePath, totalParts: tp.totalParts, parts: {}, truncatedParts: {}, updatedAt: Date.now() };
+              stateMap[tp.filePath] = entry;
+            }
+            entry.truncatedParts = entry.truncatedParts || {};
+            entry.truncatedParts[String(tp.partNum)] = true;
+            entry.updatedAt = Date.now();
+            await persistEntry(entry);
+            const msg = 'NEÚPLNÝ DÍL: Díl ' + tp.partNum + SL + tp.totalParts + ' souboru "' + tp.filePath + '" nemá ukončovací značku END_PART (odpověď byla uříznuta). Vyžádej si znovu díl ' + tp.partNum + SL + tp.totalParts + '.';
+            window.__stavitelUnclosedPasteMsg = msg;
+            if (typeof window.log === "function") window.log("❌ " + msg, "err");
+          }
+        } else {
+          window.__stavitelUnclosedPasteMsg = "";
+        }
+
+        renderAssemblerPanel();
+        if (typeof window.renderStavitelPreflightBox === "function") window.renderStavitelPreflightBox();
+
+        for (let c = 0; c !== newlyCompleted.length; c++) {
+          const fp = newlyCompleted[c];
+          const fullCode = joinAssembledContent(stateMap[fp]);
+          if (fullCode === null) continue;
+          try { await navigator.clipboard.writeText(fullCode); } catch (_) {}
+          if (getAutoProj()) insertEntryIntoProject(fp);
+          if (getAutoDlTxt()) {
+            const dlName = toTxtFilename(fp);
+            triggerTextDownload(fullCode, dlName);
+            if (typeof window.log === "function") window.log('⬇️ Automaticky stažen spojený soubor "' + dlName + '" (kód je i ve schránce).', "ok");
+          }
+        }
+
+        const rem = parsed.remaining || "";
+        const hasOtherBlocks = M_OTHER_MARKERS.some(function(mk) { return rem.indexOf(mk) !== -1; });
+        if (rawEl) rawEl.value = hasOtherBlocks ? rem : "";
+        if (hasOtherBlocks) return await prevHandlePaste.apply(this, arguments);
+      };
+    }
+
+    window.StavitelLongFileAssembler = { getState: function() { return stateMap; }, render: renderAssemblerPanel, insertIntoProject: insertEntryIntoProject };
+    installStylesAndLabels();
+    loadPersistedEntries();
+    setTimeout(function() { installStylesAndLabels(); renderAssemblerPanel(); }, 400);
+  })();
+</script>
 </body></html>
