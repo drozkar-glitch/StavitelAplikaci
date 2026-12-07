@@ -8489,8 +8489,8 @@ jobs:
   })();
 </script>
 <script id="agp9Variant2AndMigratorScript">
-/* STAVITEL_AGP9_VARIANT2_AND_MIGRATOR_V1 */
-(function installAgp9Variant2AndMigratorV1() {
+/* STAVITEL_AGP9_VARIANT2_AND_MIGRATOR_V2_SINGLE_RUN */
+(function installAgp9Variant2AndMigratorV2() {
     const LT = String.fromCharCode(60);
     const GT = String.fromCharCode(62);
     const SL = String.fromCharCode(47);
@@ -8501,11 +8501,210 @@ jobs:
       return String(a - b).charAt(0) === "-";
     }
 
-    // 1. Obalení buildCzechUnifiedWorkflowYaml (JDK 21 + SDK 37.2 + Varianta 2 i Varianta 1 + 16 KB + Android CLI)
+    function injectTopConcurrencyYaml(rawYaml) {
+      if (typeof rawYaml !== "string" || !rawYaml) return rawYaml;
+      let y = rawYaml.split("\r\n").join(NL);
+      if (y.indexOf(NL + "concurrency:" + NL) !== -1) return y;
+      const concBlock = [
+        "concurrency:",
+        '  group: "${{ github.workflow }}-${{ github.ref }}"',
+        "  cancel-in-progress: true"
+      ].join(NL);
+      if (y.indexOf(NL + "env:" + NL) !== -1) {
+        return y.split(NL + "env:" + NL).join(NL + concBlock + NL + "env:" + NL);
+      }
+      if (y.indexOf(NL + "jobs:" + NL) !== -1) {
+        return y.split(NL + "jobs:" + NL).join(NL + concBlock + NL + "jobs:" + NL);
+      }
+      return y;
+    }
+
+    // 0. Globální ochrana proti dvojímu spuštění workflow (on: push + workflow_dispatch)
+    const origNativeFetch = window.__stavitelOrigNativeFetch || window.fetch.bind(window);
+    window.__stavitelOrigNativeFetch = origNativeFetch;
+    const recentRepoCommits = window.__stavitelRecentRepoCommits || new Map();
+    const pendingCommitObjs = window.__stavitelPendingCommitObjs || new Map();
+    const recentDispatches = window.__stavitelRecentDispatches || new Map();
+    window.__stavitelRecentRepoCommits = recentRepoCommits;
+    window.__stavitelPendingCommitObjs = pendingCommitObjs;
+    window.__stavitelRecentDispatches = recentDispatches;
+
+    function extractBearerHeader(input, init) {
+      try {
+        if (init && init.headers) {
+          if (typeof init.headers.get === "function") {
+            const h = init.headers.get("Authorization") || init.headers.get("authorization");
+            if (h) return h;
+          } else {
+            const h2 = init.headers.Authorization || init.headers.authorization;
+            if (h2) return h2;
+          }
+        }
+        if (input && typeof input === "object" && input.headers && typeof input.headers.get === "function") {
+          const h3 = input.headers.get("Authorization") || input.headers.get("authorization");
+          if (h3) return h3;
+        }
+      } catch (_) {}
+      const savedTk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
+      return savedTk ? ("Bearer " + savedTk) : "";
+    }
+
+    function makeSynthetic204() {
+      try {
+        return new Response(null, { status: 204, statusText: "No Content" });
+      } catch (_) {
+        return new Response("", { status: 200, statusText: "OK" });
+      }
+    }
+
+    window.fetch = async function(input, init) {
+      const urlStr = typeof input === "string" ? input : (input && input.url ? String(input.url) : "");
+      const method = String((init && init.method) || (input && typeof input === "object" && input.method) || "GET").toUpperCase();
+
+      let reqJson = null;
+      if ((method === "PUT" || method === "POST" || method === "PATCH" || method === "DELETE") && init && typeof init.body === "string") {
+        if (urlStr.indexOf("https://api.github.com/repos/") === 0) {
+          try { reqJson = JSON.parse(init.body); } catch (_) { reqJson = null; }
+        }
+      }
+
+      // A) Zachycení POST .../actions/workflows/build.yml/dispatches
+      if (method === "POST" && urlStr.indexOf("https://api.github.com/repos/") === 0 && urlStr.indexOf("/actions/workflows/") !== -1) {
+        const mDisp = urlStr.match(/^https:\/\/api\.github\.com\/repos\/([^\/]+)\/([^\/]+)\/actions\/workflows\/([^\/\?]+)\/dispatches(?:\?.*)?$/i);
+        if (mDisp) {
+          const dOwn = decodeURIComponent(mDisp[1]);
+          const dRepo = decodeURIComponent(mDisp[2]);
+          const dWf = decodeURIComponent(mDisp[3]);
+          const repoKey = (dOwn + SL + dRepo).toLowerCase();
+          const isSysRepo = /^(stavitelaplikaci|ios-keys|stavitelpm)$/i.test(dRepo);
+          const isBuildWf = /^build\.ya?ml$/i.test(dWf) || /^\d+$/.test(dWf);
+
+          if (!isSysRepo && isBuildWf) {
+            const rec = recentRepoCommits.get(repoKey);
+            const lastDispAt = recentDispatches.get(repoKey) || 0;
+
+            if (lastDispAt && isLt(Date.now() - lastDispAt, 20000) && (!rec || isLt(rec.pushedAt, lastDispAt))) {
+              if (typeof window.log === "function") {
+                window.log("🛡️ Duplicitní požadavek na ruční spuštění buildu (" + dRepo + ") byl potlačen.", "warn");
+              }
+              return makeSynthetic204();
+            }
+
+            if (rec && isLt(Date.now() - rec.pushedAt, 60000)) {
+              const authHdr = extractBearerHeader(input, init);
+              const pollHdrs = { "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+              if (authHdr) pollHdrs["Authorization"] = authHdr;
+
+              const waitSteps = [900, 2000, 2200, 2400, 2500, 2500];
+              for (let wi = 0; isLt(wi, waitSteps.length); wi++) {
+                await new Promise(function(r) { setTimeout(r, waitSteps[wi]); });
+                try {
+                  const rRes = await origNativeFetch(
+                    "https://api.github.com/repos/" + encodeURIComponent(dOwn) + SL + encodeURIComponent(dRepo) + "/actions/runs?per_page=8&_cb=" + Date.now(),
+                    { method: "GET", headers: pollHdrs, cache: "no-store" }
+                  );
+                  if (rRes.ok) {
+                    const rData = await rRes.json();
+                    const runs = (rData && rData.workflow_runs) ? rData.workflow_runs : [];
+                    const matched = runs.find(function(rn) {
+                      if (!rn || rn.conclusion === "cancelled") return false;
+                      if (rn.head_sha && rec.sha && rn.head_sha === rec.sha) return true;
+                      const cMs = Date.parse(rn.created_at || "") || 0;
+                      const isAct = rn.status === "queued" || rn.status === "in_progress" || rn.status === "waiting" || rn.status === "pending" || rn.status === "requested";
+                      return isAct && !isLt(cMs, rec.pushedAt - 6000);
+                    });
+                    if (matched) {
+                      recentDispatches.set(repoKey, Date.now());
+                      if (typeof window.log === "function") {
+                        window.log("🛡️ Build #" + matched.run_number + " již běží automaticky z Git commitu (" + String(rec.sha || "").slice(0, 7) + ") — duplicitní ruční start potlačen.", "ok");
+                      }
+                      return makeSynthetic204();
+                    }
+                  }
+                } catch (_) {}
+              }
+              if (typeof window.log === "function") {
+                window.log("⚡ Git push nespustil workflow do 12 s — posílám záložní workflow_dispatch...", "warn");
+              }
+            }
+
+            recentDispatches.set(repoKey, Date.now());
+          }
+        }
+      }
+
+      const res = await origNativeFetch(input, init);
+
+      // B) Sledování nahraných commitů (bez [skip ci]), které na GitHubu samy spouští on: push
+      if (res && res.ok && urlStr.indexOf("https://api.github.com/repos/") === 0) {
+        if (method === "PUT" || method === "DELETE") {
+          const mCont = urlStr.match(/^https:\/\/api\.github\.com\/repos\/([^\/]+)\/([^\/]+)\/contents\/(.+)$/i);
+          if (mCont) {
+            const cOwn = decodeURIComponent(mCont[1]);
+            const cRepo = decodeURIComponent(mCont[2]);
+            if (!/^(stavitelaplikaci|ios-keys|stavitelpm)$/i.test(cRepo)) {
+              const msg = String((reqJson && reqJson.message) || "");
+              if (!/\[(skip ci|ci skip)\]/i.test(msg)) {
+                try {
+                  const jd = await res.clone().json();
+                  const cSha = jd && jd.commit && jd.commit.sha;
+                  if (cSha) {
+                    recentRepoCommits.set((cOwn + SL + cRepo).toLowerCase(), { sha: cSha, pushedAt: Date.now(), msg: msg });
+                  }
+                } catch (_) {}
+              }
+            }
+          }
+        } else if (method === "POST" && urlStr.indexOf("/git/commits") !== -1) {
+          const mGitC = urlStr.match(/^https:\/\/api\.github\.com\/repos\/([^\/]+)\/([^\/]+)\/git\/commits(?:\?.*)?$/i);
+          if (mGitC) {
+            const gKey = (decodeURIComponent(mGitC[1]) + SL + decodeURIComponent(mGitC[2])).toLowerCase();
+            try {
+              const jd = await res.clone().json();
+              const cSha = jd && jd.sha;
+              const msg = String((reqJson && reqJson.message) || (jd && jd.message) || "");
+              if (cSha) {
+                pendingCommitObjs.set(gKey + ":" + cSha, { sha: cSha, msg: msg, hasSkipCi: /\[(skip ci|ci skip)\]/i.test(msg) });
+              }
+            } catch (_) {}
+          }
+        } else if ((method === "PATCH" || method === "POST") && urlStr.indexOf("/git/refs/heads/") !== -1) {
+          const mRef = urlStr.match(/^https:\/\/api\.github\.com\/repos\/([^\/]+)\/([^\/]+)\/git\/refs\/heads\/(.+)$/i);
+          if (mRef) {
+            const rOwn = decodeURIComponent(mRef[1]);
+            const rRepo = decodeURIComponent(mRef[2]);
+            if (!/^(stavitelaplikaci|ios-keys|stavitelpm)$/i.test(rRepo)) {
+              const rKey = (rOwn + SL + rRepo).toLowerCase();
+              try {
+                const jd = await res.clone().json();
+                const refSha = String((reqJson && reqJson.sha) || (jd && jd.object && jd.object.sha) || "");
+                if (refSha) {
+                  const pInfo = pendingCommitObjs.get(rKey + ":" + refSha);
+                  if (!pInfo || !pInfo.hasSkipCi) {
+                    recentRepoCommits.set(rKey, { sha: refSha, pushedAt: Date.now(), msg: pInfo ? pInfo.msg : "" });
+                  }
+                }
+              } catch (_) {}
+            }
+          }
+        }
+      }
+
+      return res;
+    };
+
+    // 1. Obalení buildWindowsExeWorkflowYaml o concurrency blok
+    const baseWinConcFn = window.__preAgp9V2WinConcFn || window.buildWindowsExeWorkflowYaml;
+    if (typeof baseWinConcFn === "function") {
+      window.__preAgp9V2WinConcFn = baseWinConcFn;
+      window.buildWindowsExeWorkflowYaml = function() {
+        return injectTopConcurrencyYaml(baseWinConcFn.apply(this, arguments));
+      };
+    }
+
+    // 2. Obalení buildCzechUnifiedWorkflowYaml (JDK 21 + concurrency + SDK 37.2 + Varianta 2 i 1 + 16 KB + Android CLI)
     function patchKmpWorkflowYamlV2(rawYaml) {
       if (typeof rawYaml !== "string" || !rawYaml) return rawYaml;
-      if (rawYaml.indexOf("Ensure Android SDK & Latest Android CLI") !== -1) return rawYaml;
-
       let yaml = rawYaml.split("\r\n").join(NL);
 
       yaml = yaml.replace(/(BUNDLE_ID:\s*["']?[a-zA-Z0-9_.]+)\.shared(["']?)/g, "$1$2");
@@ -8513,6 +8712,10 @@ jobs:
       if (yaml.indexOf(NL + "permissions:" + NL) === -1 && yaml.indexOf(NL + "env:" + NL) !== -1) {
         yaml = yaml.split(NL + "env:" + NL).join(NL + "permissions:" + NL + "  contents: write" + NL + "  actions: read" + NL + "env:" + NL);
       }
+
+      yaml = injectTopConcurrencyYaml(yaml);
+
+      if (yaml.indexOf("Ensure Android SDK & Latest Android CLI") !== -1) return yaml;
 
       yaml = yaml
         .split("Set up JDK 17").join("Set up JDK 21 LTS")
@@ -8821,7 +9024,7 @@ jobs:
       };
     }
 
-    // 2. Obalení detectProjectFromFiles (ignorování .shared a podpora androidApp/ cest)
+    // 3. Obalení detectProjectFromFiles (ignorování .shared a podpora androidApp/ cest)
     const origDetectFn = window.__preAgp9V2DetectProj || window.detectProjectFromFiles;
     if (typeof origDetectFn === "function") {
       window.__preAgp9V2DetectProj = origDetectFn;
@@ -8875,83 +9078,118 @@ jobs:
       };
     }
 
-    // 3. Automatický [skip ci] úklid starých souborů Varianty 1 při nahrání souborů Varianty 2 do starého repozitáře
+    // 4. Automatický [skip ci] úklid starých souborů Varianty 1 + zámek proti dvojkliku
     async function cleanupLegacyVariant1BeforePush() {
+      if (window.__stavitelInCleanupV1) return;
       if (typeof stagedFiles === "undefined" || !stagedFiles || !stagedFiles["androidApp/build.gradle.kts"]) return;
-      const sel = document.getElementById("projectSelect");
-      let repo = sel ? String(sel.value || "").trim() : "";
-      if (repo === "__NEW__") {
-        const inp = document.getElementById("newProjectName");
-        repo = inp ? String(inp.value || "").trim() : "";
+      window.__stavitelInCleanupV1 = true;
+      try {
+        const sel = document.getElementById("projectSelect");
+        let repo = sel ? String(sel.value || "").trim() : "";
+        if (repo === "__NEW__") {
+          const inp = document.getElementById("newProjectName");
+          repo = inp ? String(inp.value || "").trim() : "";
+        }
+        if (!repo || /^(stavitelaplikaci|ios-keys|stavitelpm)$/i.test(repo)) return;
+        const own = String(localStorage.getItem("stavitel_gh_user") || (document.getElementById("ghUsername") && document.getElementById("ghUsername").value) || "drozkar-glitch").trim();
+        const tk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
+        if (!own || !tk) return;
+
+        const hdrs = { "Authorization": "Bearer " + tk, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+        const rInfoRes = await fetch("https://api.github.com/repos/" + own + "/" + repo, { headers: hdrs, cache: "no-store" });
+        if (!rInfoRes.ok) return;
+        const rInfo = await rInfoRes.json();
+        const br = rInfo.default_branch || "main";
+        const refRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/ref/heads/" + br, { headers: hdrs, cache: "no-store" });
+        if (!refRes.ok) return;
+        const headSha = (await refRes.json()).object.sha;
+        const comRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/commits/" + headSha, { headers: hdrs });
+        if (!comRes.ok) return;
+        const treeSha = (await comRes.json()).tree.sha;
+        const trRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/trees/" + treeSha + "?recursive=1", { headers: hdrs });
+        if (!trRes.ok) return;
+        const trData = await trRes.json();
+        if (trData.truncated) return;
+
+        const isObsoleteV1 = function(p) {
+          if (p in stagedFiles) return false;
+          if (p === "composeApp/src/androidMain/AndroidManifest.xml") return true;
+          if (p.indexOf("composeApp/src/androidMain/res/") === 0) return true;
+          if (p.indexOf("composeApp/src/androidMain/assets/") === 0 && Object.keys(stagedFiles).some(function(k) { return k.indexOf("androidApp/src/main/assets/") === 0; })) return true;
+          if ((p.indexOf("composeApp/src/androidMain/kotlin/") === 0 || p.indexOf("composeApp/src/androidMain/java/") === 0) && p.slice(-16) === "/MainActivity.kt") return true;
+          return false;
+        };
+
+        const obs = (trData.tree || []).filter(function(it) { return it.type === "blob" && isObsoleteV1(it.path); });
+        if (obs.length === 0) return;
+
+        if (typeof window.log === "function") {
+          window.log("🧹 Čistím " + obs.length + " starých souborů Varianty 1 z composeApp/src/androidMain/ před nahráním Varianty 2...", "warn");
+        }
+        const cleanTree = (trData.tree || []).filter(function(it) { return it.type === "blob" && !isObsoleteV1(it.path); }).map(function(it) {
+          return { path: it.path, mode: it.mode || "100644", type: "blob", sha: it.sha };
+        });
+        const ntRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/trees", {
+          method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, hdrs),
+          body: JSON.stringify({ tree: cleanTree })
+        });
+        if (!ntRes.ok) return;
+        const ncRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/commits", {
+          method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, hdrs),
+          body: JSON.stringify({ message: "Uklid starych Android souboru pred prechodem na Variantu 2 [skip ci]", tree: (await ntRes.json()).sha, parents: [headSha] })
+        });
+        if (!ncRes.ok) return;
+        await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/refs/heads/" + br, {
+          method: "PATCH", headers: Object.assign({ "Content-Type": "application/json" }, hdrs),
+          body: JSON.stringify({ sha: (await ncRes.json()).sha, force: false })
+        });
+      } finally {
+        window.__stavitelInCleanupV1 = false;
       }
-      if (!repo || /^(stavitelaplikaci|ios-keys|stavitelpm)$/i.test(repo)) return;
-      const own = String(localStorage.getItem("stavitel_gh_user") || (document.getElementById("ghUsername") && document.getElementById("ghUsername").value) || "drozkar-glitch").trim();
-      const tk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
-      if (!own || !tk) return;
-
-      const hdrs = { "Authorization": "Bearer " + tk, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
-      const rInfoRes = await fetch("https://api.github.com/repos/" + own + "/" + repo, { headers: hdrs, cache: "no-store" });
-      if (!rInfoRes.ok) return;
-      const rInfo = await rInfoRes.json();
-      const br = rInfo.default_branch || "main";
-      const refRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/ref/heads/" + br, { headers: hdrs, cache: "no-store" });
-      if (!refRes.ok) return;
-      const headSha = (await refRes.json()).object.sha;
-      const comRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/commits/" + headSha, { headers: hdrs });
-      if (!comRes.ok) return;
-      const treeSha = (await comRes.json()).tree.sha;
-      const trRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/trees/" + treeSha + "?recursive=1", { headers: hdrs });
-      if (!trRes.ok) return;
-      const trData = await trRes.json();
-      if (trData.truncated) return;
-
-      const isObsoleteV1 = function(p) {
-        if (p in stagedFiles) return false;
-        if (p === "composeApp/src/androidMain/AndroidManifest.xml") return true;
-        if (p.indexOf("composeApp/src/androidMain/res/") === 0) return true;
-        if (p.indexOf("composeApp/src/androidMain/assets/") === 0 && Object.keys(stagedFiles).some(function(k) { return k.indexOf("androidApp/src/main/assets/") === 0; })) return true;
-        if ((p.indexOf("composeApp/src/androidMain/kotlin/") === 0 || p.indexOf("composeApp/src/androidMain/java/") === 0) && p.slice(-16) === "/MainActivity.kt") return true;
-        return false;
-      };
-
-      const obs = (trData.tree || []).filter(function(it) { return it.type === "blob" && isObsoleteV1(it.path); });
-      if (obs.length === 0) return;
-
-      if (typeof window.log === "function") {
-        window.log("🧹 Čistím " + obs.length + " starých souborů Varianty 1 z composeApp/src/androidMain/ před nahráním Varianty 2...", "warn");
-      }
-      const cleanTree = (trData.tree || []).filter(function(it) { return it.type === "blob" && !isObsoleteV1(it.path); }).map(function(it) {
-        return { path: it.path, mode: it.mode || "100644", type: "blob", sha: it.sha };
-      });
-      const ntRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/trees", {
-        method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, hdrs),
-        body: JSON.stringify({ tree: cleanTree })
-      });
-      if (!ntRes.ok) return;
-      const ncRes = await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/commits", {
-        method: "POST", headers: Object.assign({ "Content-Type": "application/json" }, hdrs),
-        body: JSON.stringify({ message: "Uklid starych Android souboru pred prechodem na Variantu 2 [skip ci]", tree: (await ntRes.json()).sha, parents: [headSha] })
-      });
-      if (!ncRes.ok) return;
-      await fetch("https://api.github.com/repos/" + own + "/" + repo + "/git/refs/heads/" + br, {
-        method: "PATCH", headers: Object.assign({ "Content-Type": "application/json" }, hdrs),
-        body: JSON.stringify({ sha: (await ncRes.json()).sha, force: false })
-      });
     }
 
-    ["runFullPipeline", "pushToGitHubOnly"].forEach(function(fnName) {
-      const key = "__preAgp9V2Push_" + fnName;
-      const orig = window[key] || window[fnName];
-      if (typeof orig === "function") {
-        window[key] = orig;
-        window[fnName] = async function() {
+    const origRunPipeline = window.__preAgp9V2Push_runFullPipeline || window.runFullPipeline;
+    if (typeof origRunPipeline === "function") {
+      window.__preAgp9V2Push_runFullPipeline = origRunPipeline;
+      window.runFullPipeline = async function() {
+        if (window.__stavitelBusyRunFullPipeline) {
+          if (typeof window.log === "function") {
+            window.log("⏳ Odesílání a spouštění buildu již právě probíhá — duplicitní kliknutí přeskočeno.", "warn");
+          }
+          return;
+        }
+        window.__stavitelBusyRunFullPipeline = true;
+        try {
           try { await cleanupLegacyVariant1BeforePush(); } catch (_) {}
-          return await orig.apply(this, arguments);
-        };
-      }
-    });
+          return await origRunPipeline.apply(this, arguments);
+        } finally {
+          window.__stavitelBusyRunFullPipeline = false;
+        }
+      };
+    }
 
-    // 4. Interaktivní migrátor KMP projektů na AGP 9.5.3 (Varianta 2)
+    const origPushOnly = window.__preAgp9V2Push_pushToGitHubOnly || window.pushToGitHubOnly;
+    if (typeof origPushOnly === "function") {
+      window.__preAgp9V2Push_pushToGitHubOnly = origPushOnly;
+      window.pushToGitHubOnly = async function() {
+        if (!window.__stavitelBusyRunFullPipeline && window.__stavitelBusyPushOnly) {
+          if (typeof window.log === "function") {
+            window.log("⏳ Nahrávání na GitHub již probíhá — duplicitní kliknutí přeskočeno.", "warn");
+          }
+          return;
+        }
+        const ownLock = !window.__stavitelBusyRunFullPipeline;
+        if (ownLock) window.__stavitelBusyPushOnly = true;
+        try {
+          try { await cleanupLegacyVariant1BeforePush(); } catch (_) {}
+          return await origPushOnly.apply(this, arguments);
+        } finally {
+          if (ownLock) window.__stavitelBusyPushOnly = false;
+        }
+      };
+    }
+
+    // 5. Interaktivní migrátor KMP projektů na AGP 9.5.3 (Varianta 2)
     function findBalancedBlock(src, headRe, fromPos) {
       const sub = fromPos ? src.slice(fromPos) : src;
       const m = headRe.exec(sub);
@@ -9596,15 +9834,14 @@ jobs:
                   base_tree: headCom.tree.sha,
                   tree: [{ path: ".github/workflows/build.yml", mode: "100644", type: "blob", sha: bWf.sha }]
                 });
-                const msgUp = "Aktualizace build.yml pro Variantu 2 (AGP 9.5.3 + SDK 37.2)" + (runCiNow ? "" : " [skip ci]");
+                const msgUp = "Aktualizace build.yml pro Variantu 2 (AGP 9.5.3 + SDK 37.2 + concurrency)" + (runCiNow ? "" : " [skip ci]");
                 const cmUp = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/commits", "POST", { message: msgUp, tree: trUp.sha, parents: [headSha] });
                 await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/refs/heads/" + encodeURIComponent(item.branch), "PATCH", { sha: cmUp.sha, force: false });
                 if (runCiNow) {
-                  await new Promise(function(r) { setTimeout(r, 2000); });
                   try { await migApi(tk, "/repos/" + own + "/" + item.repo + "/actions/workflows/build.yml/dispatches", "POST", { ref: item.branch }); } catch (_) {}
                 }
                 okDone++;
-                addModalLog("✅ " + item.repo + ": build.yml aktualizován" + (runCiNow ? " a build spuštěn!" : " ([skip ci])."));
+                addModalLog("✅ " + item.repo + ": build.yml aktualizován" + (runCiNow ? " a build běží (bez duplicit)!" : " ([skip ci])."));
                 continue;
               }
 
@@ -9702,7 +9939,6 @@ jobs:
                 filesToWrite.push({ path: "gradle/libs.versions.toml", content: updateLibsVersionsToml(oldToml) });
               }
 
-              // Pokud MainActivity.kt obsahovala i actual deklarace, čistě je oddělíme
               if (mainActSrcPath) {
                 const maContent = await readRepoTextFile(tk, own, item.repo, shaMap, mainActSrcPath);
                 if (/\bactual\s+(?:fun|val|var|class|object|interface|typealias)\b/.test(maContent)) {
@@ -9743,17 +9979,12 @@ jobs:
               await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/refs/heads/" + encodeURIComponent(item.branch), "PATCH", { sha: newCom.sha, force: false });
 
               if (runCiNow) {
-                await new Promise(function(r) { setTimeout(r, 2500); });
-                const runsAfter = await migApi(tk, "/repos/" + own + "/" + item.repo + "/actions/runs?per_page=2&_cb=" + Date.now(), "GET", null, true);
-                const latestRun = runsAfter && runsAfter.workflow_runs && runsAfter.workflow_runs[0];
-                if (!latestRun || latestRun.head_sha !== newCom.sha) {
-                  try { await migApi(tk, "/repos/" + own + "/" + item.repo + "/actions/workflows/build.yml/dispatches", "POST", { ref: item.branch }); } catch (_) {}
-                }
+                try { await migApi(tk, "/repos/" + own + "/" + item.repo + "/actions/workflows/build.yml/dispatches", "POST", { ref: item.branch }); } catch (_) {}
               }
 
               item.kind = "migrated";
               okDone++;
-              const msgOk = "✅ " + item.repo + " převeden na Variantu 2 (" + newCom.sha.slice(0, 7) + ")" + (runCiNow ? " — build běží na GitHubu!" : " [skip ci]");
+              const msgOk = "✅ " + item.repo + " převeden na Variantu 2 (" + newCom.sha.slice(0, 7) + ")" + (runCiNow ? " — build běží (bez duplicit)!" : " [skip ci]");
               addModalLog(msgOk);
               if (typeof window.log === "function") window.log(msgOk, "ok");
             } catch (err) {
