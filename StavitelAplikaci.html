@@ -7856,8 +7856,8 @@ jobs:
   })();
 </script>
 <script id="preflightAndLogDoctorScript">
-/* STAVITEL_PREFLIGHT_AND_DOCTOR_V2 */
-(function installPreflightAndLogDoctorV2() {
+/* STAVITEL_PREFLIGHT_AND_DOCTOR_V3_AUDIT_PREVIEW */
+(function installPreflightAndLogDoctorV3() {
     const LT = String.fromCharCode(60);
     const GT = String.fromCharCode(62);
     const SL = String.fromCharCode(47);
@@ -7919,6 +7919,7 @@ jobs:
       window.buildWindowsExeWorkflowYaml = function() {
         return patchWinYamlWithSha256(baseWinYamlFn.apply(this, arguments));
       };
+      window.__postDoctorWinYamlFn = window.buildWindowsExeWorkflowYaml;
     }
 
     const M_RUN_O = EQ3 + "STAVITEL_RUN" + EQ3;
@@ -8008,7 +8009,6 @@ jobs:
       const appKtRe = new RegExp("(^|" + SL + ")App\\.kt$");
       const nestedMapRe = new RegExp(LT + "\\s*Map\\s*" + LT);
 
-      // Prioritní detekce balíčku z androidApp/build.gradle.kts (Varianta 2)
       if (map["androidApp/build.gradle.kts"]) {
         const mAnd = String(map["androidApp/build.gradle.kts"]).match(/(?:applicationId|namespace)\s*=\s*["']([a-zA-Z0-9_.]+)["']/);
         if (mAnd && mAnd[1] && mAnd[1].indexOf("$") === -1) {
@@ -8259,6 +8259,7 @@ jobs:
           if (!checkBeforePush()) return;
           return await orig.apply(this, arguments);
         };
+        window["__postPfPush_" + fnName] = window[fnName];
       }
     });
 
@@ -8315,28 +8316,116 @@ jobs:
       return "";
     }
 
-    function openDoctorModal(titleTxt, bodyTxt, ghUrl, prevFail, onPrev) {
+    function openPreviewLightbox(imgSrc, captionTxt) {
+      const oldLb = document.getElementById("stavitelPreviewLightbox");
+      if (oldLb) oldLb.remove();
+      const lb = document.createElement("div");
+      lb.id = "stavitelPreviewLightbox";
+      lb.style.cssText = "position:fixed;inset:0;z-index:1000005;background:rgba(2,6,23,0.93);backdrop-filter:blur(6px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:18px;box-sizing:border-box;cursor:zoom-out;";
+      lb.onclick = function() { lb.remove(); };
+      const im = document.createElement("img");
+      im.src = imgSrc;
+      im.alt = captionTxt || "Preview";
+      im.style.cssText = "max-height:84vh;max-width:94vw;border-radius:14px;border:1px solid #475569;box-shadow:0 25px 70px rgba(0,0,0,0.85);background:#0f172a;";
+      const cap = document.createElement("div");
+      cap.textContent = (captionTxt || "") + "  (kliknutím zavřeš)";
+      cap.style.cssText = "margin-top:10px;font-size:13px;font-weight:600;color:#a7f3d0;font-family:Consolas,monospace;";
+      lb.appendChild(im);
+      lb.appendChild(cap);
+      document.body.appendChild(lb);
+    }
+
+    function parseDiagReleasePayload(diagRel) {
+      const openMark = LT + "!--STAVITEL_PREVIEWS_JSON:";
+      const closeMark = ":END_STAVITEL_PREVIEWS--" + GT;
+      let body = (diagRel && diagRel.body) ? String(diagRel.body) : "";
+      let previews = [];
+
+      const i0 = body.indexOf(openMark);
+      const i1 = i0 !== -1 ? body.indexOf(closeMark, i0 + openMark.length) : -1;
+      if (i0 !== -1 && i1 !== -1) {
+        try {
+          previews = JSON.parse(body.slice(i0 + openMark.length, i1)) || [];
+        } catch (_) { previews = []; }
+        body = (body.slice(0, i0).trimEnd() + NL + body.slice(i1 + closeMark.length).trim()).trim();
+      }
+
+      if (previews.length === 0 && diagRel && Array.isArray(diagRel.assets)) {
+        diagRel.assets.forEach(function(as) {
+          if (as && as.name && /\.png$/i.test(as.name) && as.browser_download_url) {
+            previews.push({
+              name: as.name,
+              dims: "PNG",
+              kb: Math.round((as.size || 0) / 1024),
+              data_uri: as.browser_download_url
+            });
+          }
+        });
+      }
+      return { cleanBody: body, previews: previews, releaseUrl: (diagRel && diagRel.html_url) || "" };
+    }
+
+    function openDoctorModal(opts) {
+      const titleTxt = opts.title || "";
+      const bodyTxt = opts.body || "";
+      const ghUrl = opts.ghUrl || "";
+      const prevFail = opts.prevFail || null;
+      const onPrev = opts.onPrev || null;
+      const previews = Array.isArray(opts.previews) ? opts.previews : [];
+      const diagUrl = opts.diagUrl || "";
+      const copyLabel = opts.copyLabel || "📋 Zkopírovat pro AI";
+
       const old = document.getElementById("stavitelDoctorModal");
       if (old) old.remove();
       const ov = document.createElement("div");
       ov.id = "stavitelDoctorModal";
-      ov.style.cssText = "position:fixed;inset:0;z-index:999999;background:rgba(2,6,23,0.84);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;";
+      ov.style.cssText = "position:fixed;inset:0;z-index:999999;background:rgba(2,6,23,0.86);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;";
       const card = document.createElement("div");
-      card.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:16px;max-width:780px;width:100%;max-height:90vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,0.7);color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,sans-serif;";
+      card.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:16px;max-width:860px;width:100%;max-height:92vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,0.75);color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,sans-serif;";
       const hdr = document.createElement("div");
       hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;";
       const h3 = document.createElement("div");
       h3.textContent = titleTxt;
-      h3.style.cssText = "font-size:17px;font-weight:700;color:#f8fafc;";
+      h3.style.cssText = "font-size:16.5px;font-weight:700;color:#f8fafc;";
       const btnX = document.createElement("button");
       btnX.type = "button"; btnX.textContent = "✖ Zavřít";
       btnX.style.cssText = "padding:7px 12px;border-radius:9px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-size:12.5px;font-weight:600;cursor:pointer;";
       btnX.onclick = function() { ov.remove(); };
       hdr.appendChild(h3); hdr.appendChild(btnX); card.appendChild(hdr);
+
+      let galleryWrap = null;
+      if (previews.length !== 0) {
+        galleryWrap = document.createElement("div");
+        galleryWrap.style.cssText = "display:flex;gap:12px;flex-wrap:wrap;justify-content:center;align-items:flex-start;background:#090d16;border:1px solid rgba(16,185,129,0.45);border-radius:12px;padding:12px;margin-bottom:12px;overflow-y:auto;max-height:36vh;";
+        previews.forEach(function(pv) {
+          if (!pv || !pv.data_uri) return;
+          const itemBox = document.createElement("div");
+          itemBox.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:6px;background:#1e293b;border:1px solid #334155;border-radius:10px;padding:8px 10px;cursor:zoom-in;transition:transform 0.15s ease;";
+          const capText = (pv.label || pv.name || "Preview") + " (" + (pv.dims || "PNG") + (pv.kb ? (" • " + pv.kb + " KB") : "") + ")";
+          const img = document.createElement("img");
+          img.src = pv.data_uri;
+          img.alt = capText;
+          img.style.cssText = "max-height:220px;width:auto;border-radius:7px;border:1px solid #475569;background:#0f172a;";
+          img.onerror = function() {
+            itemBox.remove();
+            if (galleryWrap && galleryWrap.children.length === 0) galleryWrap.style.display = "none";
+          };
+          itemBox.onclick = function() { openPreviewLightbox(pv.data_uri, capText); };
+          const cap = document.createElement("div");
+          cap.textContent = "🔍 " + capText;
+          cap.style.cssText = "font-size:11.5px;font-weight:600;color:#a7f3d0;font-family:Consolas,monospace;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
+          itemBox.appendChild(img);
+          itemBox.appendChild(cap);
+          galleryWrap.appendChild(itemBox);
+        });
+        if (galleryWrap.children.length !== 0) card.appendChild(galleryWrap);
+      }
+
       const pre = document.createElement("pre");
       pre.textContent = bodyTxt;
-      pre.style.cssText = "background:#090d16;border:1px solid #334155;border-radius:10px;padding:13px;color:#e2e8f0;font-family:Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;max-height:58vh;white-space:pre-wrap;word-break:break-word;margin:0 0 14px 0;";
+      pre.style.cssText = "background:#090d16;border:1px solid #334155;border-radius:10px;padding:13px;color:#e2e8f0;font-family:Consolas,monospace;font-size:12.5px;line-height:1.5;overflow:auto;max-height:" + (previews.length !== 0 ? "38vh" : "58vh") + ";white-space:pre-wrap;word-break:break-word;margin:0 0 14px 0;";
       card.appendChild(pre);
+
       const act = document.createElement("div");
       act.style.cssText = "display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-end;";
       if (prevFail && typeof onPrev === "function") {
@@ -8346,14 +8435,20 @@ jobs:
         pb.onclick = function() { ov.remove(); onPrev(prevFail); };
         act.appendChild(pb);
       }
+      if (diagUrl) {
+        const dLnk = document.createElement("a");
+        dLnk.href = diagUrl; dLnk.target = "_blank"; dLnk.rel = "noopener"; dLnk.textContent = "🖼️ Plné PNG & JSON na GitHubu";
+        dLnk.style.cssText = "padding:10px 14px;border-radius:10px;border:1px solid #3b82f6;background:rgba(59,130,246,0.18);color:#bfdbfe;font-size:13px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;";
+        act.appendChild(dLnk);
+      }
       if (ghUrl) {
         const lnk = document.createElement("a");
-        lnk.href = ghUrl; lnk.target = "_blank"; lnk.rel = "noopener"; lnk.textContent = "🔗 Otevřít krok na GitHubu";
+        lnk.href = ghUrl; lnk.target = "_blank"; lnk.rel = "noopener"; lnk.textContent = "🔗 Otevřít build na GitHubu";
         lnk.style.cssText = "padding:10px 14px;border-radius:10px;border:1px solid #475569;background:#1e293b;color:#93c5fd;font-size:13px;font-weight:600;text-decoration:none;display:inline-flex;align-items:center;";
         act.appendChild(lnk);
       }
       const cp = document.createElement("button");
-      cp.type = "button"; cp.textContent = "📋 Zkopírovat výtah pro AI";
+      cp.type = "button"; cp.textContent = copyLabel;
       cp.style.cssText = "padding:10px 15px;border-radius:10px;border:1px solid #10b981;background:rgba(16,185,129,0.24);color:#ecfdf5;font-size:13px;font-weight:700;cursor:pointer;";
       cp.onclick = async function() {
         try { await navigator.clipboard.writeText(bodyTxt); cp.textContent = "✅ Zkopírováno!"; }
@@ -8366,7 +8461,76 @@ jobs:
       const btn = document.getElementById("btnDiagnoseBuildError");
       if (!btn || btn.disabled) return;
       const repo = getSelectedRepoClean();
-      btn.textContent = repo ? ("🩺 Výtah chyby posledního buildu (" + repo + ")") : "🩺 Výtah chyby posledního buildu";
+      btn.textContent = repo ? ("🩺 Audit buildu, @Preview & Výtah chyby (" + repo + ")") : "🩺 Audit buildu, @Preview & Výtah chyby";
+    }
+
+    async function openGreenAuditModal(own, tk, repo, greenRun, prevFail) {
+      let diagRel = null;
+      try {
+        const dr = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/releases/tags/diag-latest?_cb=" + Date.now(), tk);
+        if (dr.ok) diagRel = await dr.json();
+      } catch (_) {}
+
+      if (diagRel && diagRel.body) {
+        const parsed = parseDiagReleasePayload(diagRel);
+        const isExactRun = parsed.cleanBody.indexOf("RUN_ID: " + String(greenRun.id)) !== -1;
+        const hdr = [
+          "🟢 POSLEDNÍ BUILD #" + greenRun.run_number + " (" + repo + "): SUCCESS!",
+          "Workflow: " + (greenRun.name || "Build") + " | Odkaz: " + greenRun.html_url
+        ];
+        if (!isExactRun) {
+          hdr.push("ℹ️ Poznámka: Níže je poslední uložený Android CLI audit (aktuální běh #" + greenRun.run_number + " nepřepsal diag-latest).");
+        }
+        hdr.push("---", parsed.cleanBody);
+        const fullAuditTxt = hdr.join(NL);
+        openDoctorModal({
+          title: "🟢 Audit buildu #" + greenRun.run_number + (parsed.previews.length !== 0 ? " & @Preview galerie" : "") + " (" + repo + ")",
+          body: fullAuditTxt,
+          ghUrl: greenRun.html_url,
+          diagUrl: parsed.previews.length !== 0 ? parsed.releaseUrl : "",
+          previews: parsed.previews,
+          prevFail: prevFail,
+          onPrev: function(p) { window.diagnoseLatestBuildError(p); },
+          copyLabel: "📋 Zkopírovat audit pro AI"
+        });
+        return;
+      }
+
+      try {
+        const er = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/releases/tags/exe-latest?_cb=" + Date.now(), tk);
+        if (er.ok) {
+          const exeRel = await er.json();
+          const asLines = (exeRel.assets || []).map(function(a) {
+            return "  • " + a.name + " — " + (a.size ? ((a.size / 1048576).toFixed(2) + " MB") : "");
+          });
+          const winBody = [
+            "🟢 POSLEDNÍ WINDOWS 11 BUILD #" + greenRun.run_number + " (" + repo + "): SUCCESS!",
+            "Odkaz: " + greenRun.html_url,
+            "",
+            "Soubory v Release exe-latest:",
+            asLines.length !== 0 ? asLines.join(NL) : "  (žádné soubory)",
+            exeRel.body ? (NL + "Metadata: " + String(exeRel.body).trim()) : ""
+          ].join(NL);
+          openDoctorModal({
+            title: "🟢 Windows 11 build #" + greenRun.run_number + " (" + repo + ") je ZELENÝ",
+            body: winBody,
+            ghUrl: greenRun.html_url,
+            prevFail: prevFail,
+            onPrev: function(p) { window.diagnoseLatestBuildError(p); },
+            copyLabel: "📋 Zkopírovat přehled"
+          });
+          return;
+        }
+      } catch (_) {}
+
+      openDoctorModal({
+        title: "🟢 Poslední build #" + greenRun.run_number + " (" + repo + ") je ZELENÝ",
+        body: "Poslední build #" + greenRun.run_number + " (" + greenRun.name + ") skončil úspěšně (SUCCESS)." + NL + NL + "ℹ️ Detailní audit 16 KB stránek paměti, R8 minifikace, oprávnění v manifestu a @Preview PNG galerie se automaticky uloží při příštím Android buildu.",
+        ghUrl: greenRun.html_url,
+        prevFail: prevFail,
+        onPrev: function(p) { window.diagnoseLatestBuildError(p); },
+        copyLabel: "📋 Zkopírovat"
+      });
     }
 
     window.diagnoseLatestBuildError = async function(forcedRun) {
@@ -8376,7 +8540,7 @@ jobs:
       const repo = getSelectedRepoClean();
       if (!repo) { alert("Nejprve v Kroku 1 vyber projekt z roletky."); return; }
       const btn = document.getElementById("btnDiagnoseBuildError");
-      if (btn) { btn.disabled = true; btn.style.opacity = "0.7"; btn.textContent = "⏳ Analyzuji poslední build (" + repo + ")..."; }
+      if (btn) { btn.disabled = true; btn.style.opacity = "0.7"; btn.textContent = "⏳ Načítám audit / diagnostiku (" + repo + ")..."; }
       try {
         let targetRun = forcedRun || null;
         let note = "";
@@ -8387,24 +8551,42 @@ jobs:
           if (runs.length === 0) { alert('V projektu "' + repo + '" zatím neproběhl žádný build.'); return; }
           const latest = runs[0];
           const failed = runs.filter(function(r) { return r.conclusion === "failure" || r.conclusion === "timed_out" || r.conclusion === "startup_failure" || r.conclusion === "cancelled"; });
+          const prevGreen = runs.find(function(r) { return r.conclusion === "success"; });
+
           if (latest.status === "in_progress" || latest.status === "queued") {
             const ljRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + latest.id + "/jobs?per_page=20&_cb=" + Date.now(), tk);
             const lj = ljRes.ok ? ((await ljRes.json()).jobs || []) : [];
             if (lj.some(function(j) { return j.conclusion === "failure" || j.conclusion === "timed_out"; })) {
               targetRun = latest; note = "⚡ Build #" + latest.run_number + " ještě dobíhá, ale větev už spadla:";
-            } else if (failed.length !== 0) {
-              targetRun = failed[0]; note = "ℹ️ Právě běží build #" + latest.run_number + ". Níže je poslední spadlý build #" + targetRun.run_number + ":";
             } else {
-              openDoctorModal("⏳ Build #" + latest.run_number + " právě běží", "Aktuální build probíhá bez chyby a žádný starší pád nebyl nalezen.", latest.html_url, null, null);
+              const stepLines = lj.map(function(jb) {
+                const st = (jb.steps || []).find(function(s) { return s.status === "in_progress"; });
+                return "• " + jb.name + " — " + (jb.status === "completed" ? ("dokončeno: " + jb.conclusion) : (st ? st.name : jb.status));
+              });
+              if (prevGreen) {
+                await openGreenAuditModal(own, tk, repo, prevGreen, failed[0] || null);
+                if (typeof window.log === "function") {
+                  window.log("⏳ Build #" + latest.run_number + " právě běží — zobrazuji poslední dokončený audit (#" + prevGreen.run_number + ").", "warn");
+                }
+                return;
+              }
+              openDoctorModal({
+                title: "⏳ Build #" + latest.run_number + " právě běží (" + repo + ")",
+                body: "Aktuální build probíhá bez chyby:" + NL + NL + (stepLines.join(NL) || "Čeká ve frontě..."),
+                ghUrl: latest.html_url,
+                prevFail: failed[0] || null,
+                onPrev: function(p) { window.diagnoseLatestBuildError(p); }
+              });
               return;
             }
           } else if (latest.conclusion === "success") {
-            openDoctorModal("🟢 Poslední build (" + repo + ") je ZELENÝ", "Poslední build #" + latest.run_number + " (" + latest.name + ") skončil úspěšně (SUCCESS).", latest.html_url, failed[0] || null, function(p) { window.diagnoseLatestBuildError(p); });
+            await openGreenAuditModal(own, tk, repo, latest, failed[0] || null);
             return;
           } else {
             targetRun = failed[0] || latest;
           }
         }
+
         const jRes = await ghFetch("https://api.github.com/repos/" + own + "/" + repo + "/actions/runs/" + targetRun.id + "/jobs?per_page=30&_cb=" + Date.now(), tk);
         if (!jRes.ok) throw new Error("Nelze načíst joby buildu (HTTP " + jRes.status + ").");
         const allJobs = (await jRes.json()).jobs || [];
@@ -8446,10 +8628,15 @@ jobs:
         const report = lines.join(NL);
         try { await navigator.clipboard.writeText(report); } catch (_) {}
         if (typeof window.log === "function") window.log("🩺 Výtah chyby #" + targetRun.run_number + " (" + repo + ") zkopírován do schránky.", "warn");
-        openDoctorModal("🩺 Výtah chyby buildu #" + targetRun.run_number + " (" + repo + ")", report, firstUrl, null, null);
+        openDoctorModal({
+          title: "🩺 Výtah chyby buildu #" + targetRun.run_number + " (" + repo + ")",
+          body: report,
+          ghUrl: firstUrl,
+          copyLabel: "📋 Zkopírovat výtah pro AI"
+        });
       } catch (err) {
-        if (typeof window.log === "function") window.log("❌ Chyba čtení logu: " + err.message, "err");
-        else alert("Chyba čtení logu: " + err.message);
+        if (typeof window.log === "function") window.log("❌ Chyba čtení buildu: " + err.message, "err");
+        else alert("Chyba čtení buildu: " + err.message);
       } finally {
         if (btn) { btn.disabled = false; btn.style.opacity = "1"; }
         updateDoctorBtnLabel();
@@ -8489,16 +8676,29 @@ jobs:
   })();
 </script>
 <script id="agp9Variant2AndMigratorScript">
-/* STAVITEL_AGP9_VARIANT2_AND_MIGRATOR_V2_SINGLE_RUN */
-(function installAgp9Variant2AndMigratorV2() {
+/* STAVITEL_AGP9_VARIANT2_AND_MIGRATOR_V3_R8_NODE24_CLI */
+(function installAgp9Variant2AndMigratorV3() {
     const LT = String.fromCharCode(60);
     const GT = String.fromCharCode(62);
     const SL = String.fromCharCode(47);
     const NL = String.fromCharCode(10);
     const SQ = String.fromCharCode(39);
 
+    const VERIFIED_ACTIONS = {"actions/checkout":"v7","actions/setup-java":"v6","actions/upload-artifact":"v7","actions/download-artifact":"v8","actions/setup-python":"v7","actions/cache":"v6"};
+
     function isLt(a, b) {
       return String(a - b).charAt(0) === "-";
+    }
+
+    function upgradeWorkflowActionsToNode24(rawYaml) {
+      if (typeof rawYaml !== "string" || !rawYaml) return rawYaml;
+      return rawYaml.replace(/\buses:\s*([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)@(v\d+)\b/g, function(full, slug, ver) {
+        const target = VERIFIED_ACTIONS[slug];
+        if (!target) return full;
+        const curN = parseInt(String(ver).slice(1), 10) || 0;
+        const tgtN = parseInt(String(target).slice(1), 10) || 0;
+        return isLt(curN, tgtN) ? full.replace("@" + ver, "@" + target) : full;
+      });
     }
 
     function injectTopConcurrencyYaml(rawYaml) {
@@ -8568,7 +8768,6 @@ jobs:
         }
       }
 
-      // A) Zachycení POST .../actions/workflows/build.yml/dispatches
       if (method === "POST" && urlStr.indexOf("https://api.github.com/repos/") === 0 && urlStr.indexOf("/actions/workflows/") !== -1) {
         const mDisp = urlStr.match(/^https:\/\/api\.github\.com\/repos\/([^\/]+)\/([^\/]+)\/actions\/workflows\/([^\/\?]+)\/dispatches(?:\?.*)?$/i);
         if (mDisp) {
@@ -8635,7 +8834,6 @@ jobs:
 
       const res = await origNativeFetch(input, init);
 
-      // B) Sledování nahraných commitů (bez [skip ci]), které na GitHubu samy spouští on: push
       if (res && res.ok && urlStr.indexOf("https://api.github.com/repos/") === 0) {
         if (method === "PUT" || method === "DELETE") {
           const mCont = urlStr.match(/^https:\/\/api\.github\.com\/repos\/([^\/]+)\/([^\/]+)\/contents\/(.+)$/i);
@@ -8693,17 +8891,17 @@ jobs:
       return res;
     };
 
-    // 1. Obalení buildWindowsExeWorkflowYaml o concurrency blok
-    const baseWinConcFn = window.__preAgp9V2WinConcFn || window.buildWindowsExeWorkflowYaml;
+    // 1. Obalení buildWindowsExeWorkflowYaml o concurrency + Node 24 verze akcí
+    const baseWinConcFn = window.__postDoctorWinYamlFn || window.__preAgp9V2WinConcFn || window.buildWindowsExeWorkflowYaml;
     if (typeof baseWinConcFn === "function") {
       window.__preAgp9V2WinConcFn = baseWinConcFn;
       window.buildWindowsExeWorkflowYaml = function() {
-        return injectTopConcurrencyYaml(baseWinConcFn.apply(this, arguments));
+        return upgradeWorkflowActionsToNode24(injectTopConcurrencyYaml(baseWinConcFn.apply(this, arguments)));
       };
     }
 
-    // 2. Obalení buildCzechUnifiedWorkflowYaml (JDK 21 + concurrency + SDK 37.2 + Varianta 2 i 1 + 16 KB + Android CLI)
-    function patchKmpWorkflowYamlV2(rawYaml) {
+    // 2. Obalení buildCzechUnifiedWorkflowYaml (Node 24 + JDK 21 + concurrency + SDK 37.2 + Varianta 2 i 1 + 16 KB + analyze + chytré preview)
+    function patchKmpWorkflowYamlV3(rawYaml, isPublishMode) {
       if (typeof rawYaml !== "string" || !rawYaml) return rawYaml;
       let yaml = rawYaml.split("\r\n").join(NL);
 
@@ -8713,7 +8911,7 @@ jobs:
         yaml = yaml.split(NL + "env:" + NL).join(NL + "permissions:" + NL + "  contents: write" + NL + "  actions: read" + NL + "env:" + NL);
       }
 
-      yaml = injectTopConcurrencyYaml(yaml);
+      yaml = upgradeWorkflowActionsToNode24(injectTopConcurrencyYaml(yaml));
 
       if (yaml.indexOf("Ensure Android SDK & Latest Android CLI") !== -1) return yaml;
 
@@ -8787,6 +8985,7 @@ jobs:
               rPad + 'elif [ ! -f "composeApp/build.gradle.kts" ] && [ -f "app/build.gradle.kts" ]; then',
               rPad + '  AND_MOD="app"',
               rPad + "fi",
+              rPad + 'echo "${AND_MOD}" ' + GT + " /tmp/stavitel_and_mod.txt",
               rPad + 'echo "Aktivni Android aplikacni modul: :${AND_MOD}"'
             ];
             bLines.splice.apply(bLines, [runLineIdx + 1, 0].concat(detectModLines));
@@ -8917,11 +9116,16 @@ jobs:
 
       const uploadAnchor = "      - name: Upload Android Artifacts (.apk & .aab)";
       if (yaml.indexOf(uploadAnchor) !== -1) {
+        const runPrevVal = isPublishMode ? "false" : "true";
         const pyDiagLines = [
-          "import os, glob, json, zipfile, subprocess",
-          "NL = chr(10)",
+          "import os, re, io, glob, time, json, base64, shutil, zipfile, subprocess, urllib.request, urllib.parse",
+          "NL, LT, GT = chr(10), chr(60), chr(62)",
           "sdk_dir = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT') or '/usr/local/lib/android/sdk'",
-          "os.makedirs('composeApp/build/outputs', exist_ok=True)",
+          "run_previews = (os.environ.get('RUN_CLI_PREVIEWS', 'true').lower() == 'true')",
+          "and_mod = open('/tmp/stavitel_and_mod.txt', 'r').read().strip() if os.path.isfile('/tmp/stavitel_and_mod.txt') else ('androidApp' if os.path.isfile('androidApp/build.gradle.kts') else 'composeApp')",
+          "prev_dir = os.path.abspath('composeApp/build/outputs/previews')",
+          "shutil.rmtree(prev_dir, ignore_errors=True)",
+          "os.makedirs(prev_dir, exist_ok=True)",
           "aab_list = sorted(glob.glob('composeApp/build/outputs/bundle/release/*.aab'))",
           "apk_list = sorted(glob.glob('composeApp/build/outputs/apk/release/*.apk'))",
           "aab_path = aab_list[0] if aab_list else ''",
@@ -8945,12 +9149,20 @@ jobs:
           "    min_al = min(aligns) if aligns else 0",
           "    is64 = (cls == 2)",
           "    return {'elf': True, 'bits': 64 if is64 else 32, 'align': min_al, 'ok16k': (not is64) or (min_al " + GT + "= 16384)}",
-          "rep = ['### 🛡️ Kontrola 16 KB stránek paměti & Google Android CLI']",
+          "",
+          "rep = ['### 🛡️ Audit Android Release (16 KB, R8, Oprávnění & Google Android CLI)']",
+          "rep.append('RUN_ID: ' + os.environ.get('GITHUB_RUN_ID', ''))",
+          "rep.append('')",
+          "inline_previews, found_pngs, found_trees = [], [], []",
           "if aab_path and os.path.isfile(aab_path):",
           "    so_rows, apk_issues, all_ok = [], [], True",
-          "    rep.append('- **AAB:** `' + os.path.basename(aab_path) + '` — ' + fmt_mb(os.path.getsize(aab_path)))",
+          "    rep.append('- **AAB balíček:** `' + os.path.basename(aab_path) + '` — **' + fmt_mb(os.path.getsize(aab_path)) + '**')",
           "    with zipfile.ZipFile(aab_path, 'r') as za:",
-          "        for n in sorted(za.namelist()):",
+          "        names = za.namelist()",
+          "        dex_f = [n for n in names if n.startswith('base/dex/') and n.endswith('.dex')]",
+          "        dex_b = sum(za.getinfo(n).file_size for n in dex_f)",
+          "        rep.append(f'- **DEX kód v AAB:** {len(dex_f)}x — {fmt_mb(dex_b)}')",
+          "        for n in sorted(names):",
           "            if n.startswith('base/lib/') and n.endswith('.so'):",
           "                parts = n.split('/')",
           "                ed = parse_elf(za.read(n))",
@@ -8959,7 +9171,7 @@ jobs:
           "                    if not ed['ok16k']: all_ok = False",
           "                    so_rows.append(f'  - `{parts[2]}/{parts[-1]}` ({ed[\"bits\"]}-bit): **{al // 1024} KB** — ' + ('✅ 16 KB OK' if ed['ok16k'] else '❌ JEN 4 KB!'))",
           "    if apk_path and os.path.isfile(apk_path):",
-          "        rep.append('- **APK:** `' + os.path.basename(apk_path) + '` — ' + fmt_mb(os.path.getsize(apk_path)))",
+          "        rep.append('- **APK balíček:** `' + os.path.basename(apk_path) + '` — **' + fmt_mb(os.path.getsize(apk_path)) + '**')",
           "        with open(apk_path, 'rb') as fa, zipfile.ZipFile(apk_path, 'r') as zp:",
           "            for zi in zp.infolist():",
           "                if zi.filename.startswith('lib/') and zi.filename.endswith('.so') and zi.compress_type == 0:",
@@ -8969,44 +9181,193 @@ jobs:
           "                    doff = zi.header_offset + 30 + int.from_bytes(ln_b[0:2], 'little') + int.from_bytes(ln_b[2:4], 'little')",
           "                    if is64 and (doff % 16384 != 0):",
           "                        all_ok = False; apk_issues.append(f'  - `{zi.filename}`: ZIP offset {doff} není zarovnán na 16 KB')",
-          "    rep.append('- **Stav 16 KB zarovnání:** ' + ('🟢 VYHOVUJE' if all_ok else '🔴 NEVYHOVUJE!'))",
+          "    rep.append('- **16 KB stránky paměti:** ' + (('🟢 VYHOVUJE (' + str(len(so_rows)) + ' .so knihoven)') if (all_ok and so_rows) else ('🟢 VYHOVUJE (čistý kód bez .so knihoven)' if all_ok else '🔴 NEVYHOVUJE!')))",
           "    rep.extend(so_rows); rep.extend(apk_issues)",
+          "",
           "    abin = open('/tmp/android_cli_bin.txt', 'r').read().strip() if os.path.isfile('/tmp/android_cli_bin.txt') else ''",
           "    if abin and os.path.isfile(abin):",
           "        try:",
-          "            an = subprocess.run([abin, f'--sdk={sdk_dir}', 'analyze', '--format=json', aab_path], capture_output=True, text=True, timeout=90)",
+          "            an = subprocess.run([abin, f'--sdk={sdk_dir}', 'analyze', '--format=json', aab_path], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)",
           "            if an.returncode == 0 and an.stdout.strip():",
-          "                rep.append('```json')",
-          "                rep.append(an.stdout.strip()[:1200])",
-          "                rep.append('```')",
-          "        except Exception: pass",
+          "                ad = json.loads(an.stdout.strip())",
+          "                r0 = (ad.get('results') or [{}])[0]",
+          "                bres = (r0.get('optimization') or {}).get('bundleAnalysisResult') or {}",
+          "                r8m = bres.get('r8DexMarkerMetadata') or {}",
+          "                r8j = bres.get('r8Json') or {}",
+          "                r8s = r8j.get('stats') or {}",
+          "                ainfo = (r0.get('basic') or {}).get('appInfo') or {}",
+          "                perms = [p.get('name', '') for p in (r0.get('permissions') or []) if p.get('name')]",
+          "                rep.append('')",
+          "                rep.append('#### 🔍 Výsledek `android analyze`:')",
+          "                rep.append(f'- **Identifikace:** `{ainfo.get(\"packageName\", \"?\")}` • verze `{ainfo.get(\"versionName\", \"?\")}` (`versionCode {ainfo.get(\"versionCode\", \"?\")}`) • AGP `{bres.get(\"agpVersion\", \"?\")}`')",
+          "                if r8m.get('r8Enabled'):",
+          "                    sh_pct = round(float(r8s.get('shrinkingRatio', 0)) * 100, 1)",
+          "                    ob_pct = round(float(r8s.get('obfuscationRatio', 0)) * 100, 1)",
+          "                    rep.append(f'- **R8 Minifikace:** 🟢 **Zapnuto** (Full Mode: `{r8m.get(\"fullModeEnabled\")}`, R8 `{r8j.get(\"version\", \"?\")}`, redukce `{sh_pct} %`, obfuskace `{ob_pct} %`)')",
+          "                else:",
+          "                    rep.append('- **R8 Minifikace:** ⚪ Vypnuto (pouze D8 kompilace)')",
+          "                ext_perms = [p for p in perms if not p.endswith('.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION')]",
+          "                if not ext_perms:",
+          "                    rep.append('- **Oprávnění v AndroidManifest.xml:** 🟢 Žádná citlivá oprávnění (čistý manifest)')",
+          "                else:",
+          "                    rep.append('- **Oprávnění v AndroidManifest.xml (' + str(len(ext_perms)) + 'x):** `' + '`, `'.join(ext_perms) + '`')",
+          "        except Exception as e_an:",
+          "            rep.append(f'- ⚠️ `android analyze` upozornění: `{e_an}`')",
+          "",
+          "        rep.append('')",
+          "        if not run_previews:",
+          "            rep.append('#### 🎨 Náhledy `@Preview`: přeskočeno v režimu Publikace do obchodů (rychlá cesta)')",
+          "        else:",
+          "            has_prev_src = False",
+          "            for sroot in ['androidApp/src', 'composeApp/src', 'app/src']:",
+          "                if not os.path.isdir(sroot): continue",
+          "                for rd, _, fls in os.walk(sroot):",
+          "                    for fn in fls:",
+          "                        if fn.endswith('.kt'):",
+          "                            try:",
+          "                                if '@Preview' in open(os.path.join(rd, fn), 'r', encoding='utf-8', errors='ignore').read():",
+          "                                    has_prev_src = True; break",
+          "                            except Exception: pass",
+          "                    if has_prev_src: break",
+          "                if has_prev_src: break",
+          "            if not has_prev_src:",
+          "                rep.append('#### 🎨 Náhledy `@Preview`: v projektu zatím nejsou žádné `@Preview` funkce')",
+          "            else:",
+          "                rep.append(f'#### 🎨 Google Android CLI `@Preview` render (`:{and_mod}` → PNG):')",
+          "                try:",
+          "                    t_p0 = time.time()",
+          "                    lr = subprocess.run([abin, f'--sdk={sdk_dir}', 'preview', 'list', '--all', '--format=json', f':{and_mod}'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=180)",
+          "                    fqns, labels_by_fqn = [], {}",
+          "                    if lr.returncode == 0 and (lr.stdout or '').strip():",
+          "                        out_l = lr.stdout.strip()",
+          "                        dec = json.JSONDecoder()",
+          "                        for pos in range(len(out_l)):",
+          "                            if out_l[pos] == '{':",
+          "                                try:",
+          "                                    lobj, _ = dec.raw_decode(out_l[pos:])",
+          "                                    for pv in (lobj.get('previews') or []):",
+          "                                        mf = pv.get('methodFqn', '')",
+          "                                        if mf and mf not in fqns:",
+          "                                            fqns.append(mf)",
+          "                                            labels_by_fqn[mf] = pv.get('name') or mf.split('.')[-1]",
+          "                                    break",
+          "                                except Exception: pass",
+          "                    fqns = fqns[:6]",
+          "                    if not fqns:",
+          "                        rep.append('- ℹ️ `android preview list` nenašel žádné bezparametrové `@Preview` funkce.')",
+          "                    else:",
+          "                        rcmd = [abin, f'--sdk={sdk_dir}', 'preview', 'render', '--component-tree', '--format=json', f'--output={prev_dir}'] + [f'--fqn={f}' for f in fqns] + [f':{and_mod}']",
+          "                        rr = subprocess.run(rcmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=240)",
+          "                        subprocess.run([abin, f'--sdk={sdk_dir}', 'preview', 'release'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)",
+          "                        dt_p = time.time() - t_p0",
+          "                        for rd, _, fls in os.walk(prev_dir):",
+          "                            for fn in sorted(fls):",
+          "                                fp = os.path.join(rd, fn)",
+          "                                if fn.lower().endswith('.png'): found_pngs.append(fp)",
+          "                                elif fn.lower().endswith('.json'): found_trees.append(fp)",
+          "                        rep.append(f'- **Vykresleno:** `{len(found_pngs)}` PNG snímků za `{dt_p:.1f} s` (exit `{rr.returncode}`)')",
+          "                        for idx_p, fp in enumerate(found_pngs[:6]):",
+          "                            raw_b = open(fp, 'rb').read()",
+          "                            w_px = int.from_bytes(raw_b[16:20], 'big') if len(raw_b) " + GT + "= 24 and raw_b[:8] == b'\\x89PNG\\r\\n\\x1a\\n' else 0",
+          "                            h_px = int.from_bytes(raw_b[20:24], 'big') if w_px else 0",
+          "                            dims = f'{w_px}x{h_px} px' if w_px else 'PNG'",
+          "                            kb_val = round(len(raw_b) / 1024.0, 1)",
+          "                            bn = os.path.basename(fp)",
+          "                            rep.append(f'  - `{bn}` — **{dims}**, {kb_val} KB')",
+          "                            d_uri = ''",
+          "                            try:",
+          "                                from PIL import Image",
+          "                                im = Image.open(io.BytesIO(raw_b)).convert('RGB')",
+          "                                im.thumbnail((420, 960))",
+          "                                jb_io = io.BytesIO()",
+          "                                im.save(jb_io, format='JPEG', quality=80, optimize=True)",
+          "                                jb = jb_io.getvalue()",
+          "                                if len(jb) " + GT + " 0 and len(jb) " + LT + "= 48000:",
+          "                                    d_uri = 'data:image/jpeg;base64,' + base64.b64encode(jb).decode('ascii')",
+          "                            except Exception: pass",
+          "                            if not d_uri:",
+          "                                tmp_jp = f'/tmp/stavitel_pv_{idx_p}.jpg'",
+          "                                for conv_cmd in [",
+          "                                    ['ffmpeg', '-y', '-loglevel', 'error', '-i', fp, '-vf', 'scale=420:-1', '-q:v', '6', tmp_jp],",
+          "                                    ['convert', fp, '-resize', '420x', '-quality', '80', tmp_jp]",
+          "                                ]:",
+          "                                    if os.path.isfile(tmp_jp): os.remove(tmp_jp)",
+          "                                    try:",
+          "                                        subprocess.run(conv_cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)",
+          "                                        if os.path.isfile(tmp_jp) and os.path.getsize(tmp_jp) " + GT + " 0 and os.path.getsize(tmp_jp) " + LT + "= 48000:",
+          "                                            d_uri = 'data:image/jpeg;base64,' + base64.b64encode(open(tmp_jp, 'rb').read()).decode('ascii')",
+          "                                            break",
+          "                                    except Exception: pass",
+          "                            if not d_uri and len(raw_b) " + LT + "= 65000:",
+          "                                d_uri = 'data:image/png;base64,' + base64.b64encode(raw_b).decode('ascii')",
+          "                            if d_uri:",
+          "                                lbl_short = bn.rsplit('_', 2)[0] if '_' in bn else bn",
+          "                                inline_previews.append({'name': bn, 'label': lbl_short, 'dims': dims, 'kb': kb_val, 'data_uri': d_uri})",
+          "                except Exception as e_pv:",
+          "                    rep.append(f'- ⚠️ `android preview` upozornění: `{e_pv}`')",
+          "",
           "md = NL.join(rep) + NL",
           "print(md)",
           "open('composeApp/build/outputs/android_cli_report.md', 'w', encoding='utf-8').write(md)",
           "sp = os.environ.get('GITHUB_STEP_SUMMARY', '')",
           "if sp:",
-          "    with open(sp, 'a', encoding='utf-8') as sf: sf.write(md)"
+          "    with open(sp, 'a', encoding='utf-8') as sf: sf.write(md)",
+          "gh_tok, repo_full = os.environ.get('GH_TOKEN', '').strip(), os.environ.get('REPO_FULL', '').strip()",
+          "if gh_tok and repo_full and aab_path:",
+          "    def gh_api(url, method='GET', data=None, ctype='application/json'):",
+          "        h = {'Authorization': f'Bearer {gh_tok}', 'Accept': 'application/vnd.github+json', 'User-Agent': 'Stavitel-AndroidCLI-Audit'}",
+          "        if data is not None: h['Content-Type'] = ctype",
+          "        req = urllib.request.Request(url, data=data, headers=h, method=method)",
+          "        with urllib.request.urlopen(req, timeout=60) as r:",
+          "            raw = r.read()",
+          "            return json.loads(raw.decode('utf-8')) if raw else {}",
+          "    try:",
+          "        rel_body = md",
+          "        if inline_previews:",
+          "            marker = LT + '!--STAVITEL_PREVIEWS_JSON:' + json.dumps(inline_previews) + ':END_STAVITEL_PREVIEWS--' + GT",
+          "            if len(rel_body) + len(marker) " + LT + " 118000:",
+          "                rel_body = rel_body + NL + marker",
+          "        rel = None",
+          "        try: rel = gh_api(f'https://api.github.com/repos/{repo_full}/releases/tags/diag-latest')",
+          "        except Exception: rel = None",
+          "        payload = json.dumps({'tag_name': 'diag-latest', 'name': 'Android CLI Audit & @Preview', 'body': rel_body, 'prerelease': True}).encode('utf-8')",
+          "        rel_obj = gh_api(f'https://api.github.com/repos/{repo_full}/releases/{rel[\"id\"]}', method='PATCH', data=payload) if (rel and rel.get('id')) else gh_api(f'https://api.github.com/repos/{repo_full}/releases', method='POST', data=payload)",
+          "        rid = rel_obj.get('id') if isinstance(rel_obj, dict) else None",
+          "        if rid and (found_pngs or found_trees):",
+          "            for old_a in (rel_obj.get('assets') or []):",
+          "                if isinstance(old_a, dict) and old_a.get('id'):",
+          "                    try: gh_api(f'https://api.github.com/repos/{repo_full}/releases/assets/{old_a[\"id\"]}', method='DELETE')",
+          "                    except Exception: pass",
+          "            for afp in (found_pngs + found_trees)[:10]:",
+          "                anm = os.path.basename(afp)",
+          "                ct = 'image/png' if anm.lower().endswith('.png') else 'application/json'",
+          "                gh_api(f'https://uploads.github.com/repos/{repo_full}/releases/{rid}/assets?name={urllib.parse.quote(anm)}', method='POST', data=open(afp, 'rb').read(), ctype=ct)",
+          "    except Exception as e_gh: print('diag-latest warn:', e_gh)"
         ];
 
         const diagStepYaml = [
-          "      - name: Android CLI Analyze & 16 KB Page Size Check",
+          "      - name: Android CLI Analyze, 16 KB & Preview Audit",
+          "        env:",
+          "          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}",
+          "          REPO_FULL: ${{ github.repository }}",
+          '          RUN_CLI_PREVIEWS: "' + runPrevVal + '"',
           "        run: |",
           "          python3 - " + LT + LT + " " + SQ + "PYEOF" + SQ
-        ].concat(pyDiagLines.map(function(ln) { return "          " + ln; }))
+        ].concat(pyDiagLines.map(function(ln) { return ln ? ("          " + ln) : ""; }))
          .concat(["          PYEOF"])
          .join(NL);
 
         yaml = yaml.split(uploadAnchor).join(diagStepYaml + NL + uploadAnchor);
         const artAnchor = "            composeApp/build/outputs/bundle/release/*.aab";
         if (yaml.indexOf("android_cli_report.md") === -1) {
-          yaml = yaml.split(artAnchor).join(artAnchor + NL + "            composeApp/build/outputs/android_cli_report.md");
+          yaml = yaml.split(artAnchor).join(artAnchor + NL + "            composeApp/build/outputs/android_cli_report.md" + NL + "            composeApp/build/outputs/previews/**");
         }
       }
 
       return yaml;
     }
 
-    window.__patchKmpWorkflowYamlV2 = patchKmpWorkflowYamlV2;
+    window.__patchKmpWorkflowYamlV3 = patchKmpWorkflowYamlV3;
     const baseUnifiedFn = window.__preAgp9V2UnifiedYamlFn || window.buildCzechUnifiedWorkflowYaml;
     if (typeof baseUnifiedFn === "function") {
       window.__preAgp9V2UnifiedYamlFn = baseUnifiedFn;
@@ -9020,7 +9381,7 @@ jobs:
         }
         const args = Array.prototype.slice.call(arguments);
         if (args.length !== 0) args[1] = cleanBundle;
-        return patchKmpWorkflowYamlV2(baseUnifiedFn.apply(this, args));
+        return patchKmpWorkflowYamlV3(baseUnifiedFn.apply(this, args), Boolean(shouldPublish));
       };
     }
 
@@ -9148,7 +9509,7 @@ jobs:
       }
     }
 
-    const origRunPipeline = window.__preAgp9V2Push_runFullPipeline || window.runFullPipeline;
+    const origRunPipeline = window.__postPfPush_runFullPipeline || window.__preAgp9V2Push_runFullPipeline || window.runFullPipeline;
     if (typeof origRunPipeline === "function") {
       window.__preAgp9V2Push_runFullPipeline = origRunPipeline;
       window.runFullPipeline = async function() {
@@ -9168,7 +9529,7 @@ jobs:
       };
     }
 
-    const origPushOnly = window.__preAgp9V2Push_pushToGitHubOnly || window.pushToGitHubOnly;
+    const origPushOnly = window.__postPfPush_pushToGitHubOnly || window.__preAgp9V2Push_pushToGitHubOnly || window.pushToGitHubOnly;
     if (typeof origPushOnly === "function") {
       window.__preAgp9V2Push_pushToGitHubOnly = origPushOnly;
       window.pushToGitHubOnly = async function() {
@@ -9189,7 +9550,7 @@ jobs:
       };
     }
 
-    // 5. Interaktivní migrátor KMP projektů na AGP 9.5.3 (Varianta 2)
+    // 5. Interaktivní migrátor KMP projektů na AGP 9.5.3 (Varianta 2 + R8 + @Preview)
     function findBalancedBlock(src, headRe, fromPos) {
       const sub = fromPos ? src.slice(fromPos) : src;
       const m = headRe.exec(sub);
@@ -9277,7 +9638,7 @@ jobs:
       return decodeB64Utf8(bl.content).split("\r\n").join(NL);
     }
 
-    function transformComposeKtsToV2(oldComposeKts, appNamespace, minSdkVal, hasSerialization) {
+    function transformComposeKtsToV2(oldComposeKts, appNamespace, minSdkVal, hasSerialization, keepCredentials) {
       const kBlk = findBalancedBlock(oldComposeKts, /\bkotlin\s*\{/);
       let kInner = kBlk ? kBlk.inner : "";
 
@@ -9293,13 +9654,26 @@ jobs:
       if (sBlk) {
         let sInner = sBlk.inner;
         sInner = sInner.replace(/androidx\.activity:activity-compose:[0-9A-Za-z._-]+/g, "androidx.activity:activity-compose:1.13.0");
-        sInner = sInner.replace(/androidx\.credentials:credentials:[0-9A-Za-z._-]+/g, "androidx.credentials:credentials:1.6.0");
-        sInner = sInner.replace(/androidx\.credentials:credentials-play-services-auth:[0-9A-Za-z._-]+/g, "androidx.credentials:credentials-play-services-auth:1.6.0");
+        if (keepCredentials) {
+          sInner = sInner.replace(/androidx\.credentials:credentials:[0-9A-Za-z._-]+/g, "androidx.credentials:credentials:1.6.0");
+          sInner = sInner.replace(/androidx\.credentials:credentials-play-services-auth:[0-9A-Za-z._-]+/g, "androidx.credentials:credentials-play-services-auth:1.6.0");
+        } else {
+          sInner = sInner.split(NL).filter(function(ln) {
+            return ln.indexOf("androidx.credentials:credentials") === -1;
+          }).join(NL);
+        }
         sInner = sInner.replace(/\bimplementation\s*\(/g, "api(");
-        if (sInner.indexOf("activity-compose") === -1 && sInner.indexOf("activity.compose") === -1) {
-          const amBlk = findBalancedBlock(sInner, /\bandroidMain\.dependencies\s*\{/);
-          if (amBlk) {
-            sInner = sInner.slice(0, amBlk.open + 1) + NL + '            api("androidx.activity:activity-compose:1.13.0")' + sInner.slice(amBlk.open + 1);
+        const amBlk = findBalancedBlock(sInner, /\bandroidMain\.dependencies\s*\{/);
+        if (amBlk) {
+          let injectDeps = "";
+          if (sInner.indexOf("activity-compose") === -1 && sInner.indexOf("activity.compose") === -1) {
+            injectDeps += NL + '            api("androidx.activity:activity-compose:1.13.0")';
+          }
+          if (sInner.indexOf("ui-tooling-preview") === -1) {
+            injectDeps += NL + '            api("androidx.compose.ui:ui-tooling-preview:1.13.0")';
+          }
+          if (injectDeps) {
+            sInner = sInner.slice(0, amBlk.open + 1) + injectDeps + sInner.slice(amBlk.open + 1);
           }
         }
         kInner = kInner.slice(0, sBlk.open + 1) + sInner + kInner.slice(sBlk.end - 1);
@@ -9308,6 +9682,7 @@ jobs:
           "    sourceSets {",
           "        androidMain.dependencies {",
           '            api("androidx.activity:activity-compose:1.13.0")',
+          '            api("androidx.compose.ui:ui-tooling-preview:1.13.0")',
           "        }",
           "        commonMain.dependencies {",
           "            api(compose.runtime)",
@@ -9413,7 +9788,7 @@ jobs:
       return lines.join(NL);
     }
 
-    function buildAndroidAppGradleV2(appNamespace, appId, minSdkVal, isMinify, hasGoogleServices) {
+    function buildAndroidAppGradleV2(appNamespace, appId, minSdkVal, enableR8, hasGoogleServices) {
       const plugs = [
         "plugins {",
         '    id("com.android.application")',
@@ -9421,6 +9796,17 @@ jobs:
       ];
       if (hasGoogleServices) plugs.push('    id("com.google.gms.google-services")');
       plugs.push("}");
+
+      const releaseLines = enableR8 ? [
+        "            isMinifyEnabled = true",
+        "            isShrinkResources = true",
+        "            proguardFiles(",
+        '                getDefaultProguardFile("proguard-android-optimize.txt"),',
+        '                "proguard-rules.pro"',
+        "            )"
+      ] : [
+        "            isMinifyEnabled = false"
+      ];
 
       return [
         "import java.io.File",
@@ -9470,7 +9856,7 @@ jobs:
         "    }",
         "    buildTypes {",
         '        getByName("release") {',
-        "            isMinifyEnabled = " + (isMinify ? "true" : "false"),
+        releaseLines.join(NL),
         "            if (hasReleaseKeystore) {",
         '                signingConfig = signingConfigs.getByName("release")',
         "            }",
@@ -9488,9 +9874,84 @@ jobs:
         "dependencies {",
         '    implementation(project(":composeApp"))',
         '    implementation("androidx.activity:activity-compose:1.13.0")',
+        '    implementation("androidx.compose.ui:ui-tooling-preview:1.13.0")',
+        '    debugImplementation("androidx.compose.ui:ui-tooling:1.13.0")',
         "}",
         ""
       ].join(NL);
+    }
+
+    function buildSafeKmpProguardRules(existingRules) {
+      const base = [
+        "# Bezpecna R8 pravidla pro Kotlin Multiplatform + Compose Multiplatform (AGP 9.5+)",
+        "-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,SourceFile,LineNumberTable,RuntimeVisibleAnnotations,AnnotationDefault",
+        "-renamesourcefileattribute SourceFile",
+        "",
+        "-keepclassmembers enum * {",
+        "    public static **[] values();",
+        "    public static ** valueOf(java.lang.String);",
+        "}",
+        "",
+        "-keep,includedescriptorclasses class cz.**$$serializer { *; }",
+        "-keepclassmembers class cz.** {",
+        "    *** Companion;",
+        "}",
+        "",
+        "-keepclasseswithmembernames,includedescriptorclasses class * {",
+        "    native " + LT + "methods" + GT + ";",
+        "}",
+        "-keepclassmembers class * {",
+        "    @android.webkit.JavascriptInterface " + LT + "methods" + GT + ";",
+        "}",
+        "",
+        "-keep class androidx.credentials.** { *; }",
+        "-dontwarn androidx.credentials.**",
+        "-dontwarn com.google.android.gms.**",
+        "-dontwarn sun.misc.**",
+        "-dontwarn java.lang.invoke.**",
+        "-dontwarn kotlinx.coroutines.debug.**",
+        ""
+      ].join(NL);
+      if (existingRules && existingRules.trim() && existingRules.indexOf("renamesourcefileattribute") === -1) {
+        return base + NL + "# Puvodni pravidla projektu:" + NL + existingRules.trim() + NL;
+      }
+      return existingRules && existingRules.trim() ? existingRules : base;
+    }
+
+    function buildDefaultAppPreviewsKt(pkgName, extraImports, repoTitle) {
+      const safeName = String(repoTitle || "App").replace(/[^A-Za-z0-9]/g, "") || "App";
+      return [
+        "package " + pkgName,
+        "",
+        "import android.content.res.Configuration",
+        "import androidx.compose.runtime.Composable",
+        "import androidx.compose.ui.tooling.preview.Preview"
+      ].concat(extraImports || []).concat([
+        "",
+        "@Preview(",
+        '    name = "' + safeName + '_Light",',
+        "    showBackground = true,",
+        "    widthDp = 412,",
+        "    heightDp = 915",
+        ")",
+        "@Composable",
+        "fun " + safeName + "LightPreview() {",
+        "    App()",
+        "}",
+        "",
+        "@Preview(",
+        '    name = "' + safeName + '_Dark",',
+        "    showBackground = true,",
+        "    widthDp = 412,",
+        "    heightDp = 915,",
+        "    uiMode = Configuration.UI_MODE_NIGHT_YES",
+        ")",
+        "@Composable",
+        "fun " + safeName + "DarkPreview() {",
+        "    App()",
+        "}",
+        ""
+      ]).join(NL);
     }
 
     function updateLibsVersionsToml(tomlTxt) {
@@ -9516,13 +9977,13 @@ jobs:
       ov.id = "stavitelAgp9MigratorModal";
       ov.style.cssText = "position:fixed;inset:0;z-index:999999;background:rgba(2,6,23,0.86);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;";
       const card = document.createElement("div");
-      card.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:16px;max-width:860px;width:100%;max-height:92vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,0.75);color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,sans-serif;";
+      card.style.cssText = "background:#0f172a;border:1px solid #334155;border-radius:16px;max-width:880px;width:100%;max-height:92vh;display:flex;flex-direction:column;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,0.75);color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,sans-serif;";
 
       const hdr = document.createElement("div");
       hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;";
       const hTitle = document.createElement("div");
-      hTitle.textContent = "🔄 Migrace KMP projektů na Variantu 2 (AGP 9.5.3 + Gradle 9.9.3 + SDK 37.2)";
-      hTitle.style.cssText = "font-size:16.5px;font-weight:700;color:#f8fafc;";
+      hTitle.textContent = "🔄 Migrace KMP projektů na Variantu 2 (AGP 9.5.3 + R8 + Android CLI @Preview)";
+      hTitle.style.cssText = "font-size:16px;font-weight:700;color:#f8fafc;";
       const btnClose = document.createElement("button");
       btnClose.type = "button"; btnClose.textContent = "✖ Zavřít";
       btnClose.style.cssText = "padding:7px 12px;border-radius:9px;border:1px solid #475569;background:#1e293b;color:#e2e8f0;font-size:12.5px;font-weight:600;cursor:pointer;";
@@ -9535,11 +9996,14 @@ jobs:
       card.appendChild(statusLine);
 
       const listWrap = document.createElement("div");
-      listWrap.style.cssText = "background:#090d16;border:1px solid #334155;border-radius:10px;padding:10px;overflow-y:auto;max-height:44vh;margin-bottom:10px;display:flex;flex-direction:column;gap:6px;";
+      listWrap.style.cssText = "background:#090d16;border:1px solid #334155;border-radius:10px;padding:10px;overflow-y:auto;max-height:40vh;margin-bottom:10px;display:flex;flex-direction:column;gap:6px;";
       card.appendChild(listWrap);
 
       const ctrlBox = document.createElement("div");
-      ctrlBox.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:#1e293b;border:1px solid #334155;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12.5px;";
+      ctrlBox.style.cssText = "display:flex;flex-direction:column;gap:8px;background:#1e293b;border:1px solid #334155;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:12.5px;";
+
+      const topRowCtrl = document.createElement("div");
+      topRowCtrl.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;";
 
       const leftCtrl = document.createElement("div");
       leftCtrl.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:12px;";
@@ -9571,7 +10035,31 @@ jobs:
       btnSelNone.type = "button"; btnSelNone.textContent = "⬜ Zrušit výběr";
       btnSelNone.style.cssText = "padding:6px 10px;border-radius:7px;border:1px solid #475569;background:#0f172a;color:#cbd5e1;font-size:12px;cursor:pointer;";
       rightCtrl.appendChild(btnSelReady); rightCtrl.appendChild(btnSelNone);
-      ctrlBox.appendChild(leftCtrl); ctrlBox.appendChild(rightCtrl);
+      topRowCtrl.appendChild(leftCtrl); topRowCtrl.appendChild(rightCtrl);
+
+      const botRowCtrl = document.createElement("div");
+      botRowCtrl.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:16px;padding-top:6px;border-top:1px solid rgba(148,163,184,0.18);";
+
+      const lblR8 = document.createElement("label");
+      lblR8.style.cssText = "display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#a7f3d0;font-weight:600;";
+      const chkEnableR8 = document.createElement("input");
+      chkEnableR8.type = "checkbox"; chkEnableR8.checked = true;
+      const spR8 = document.createElement("span");
+      spR8.textContent = "🗜️ Zapnout R8 minifikaci & proguard-rules.pro (-70 až -88 % velikosti APK/AAB)";
+      lblR8.appendChild(chkEnableR8); lblR8.appendChild(spR8);
+
+      const lblPv = document.createElement("label");
+      lblPv.style.cssText = "display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#bfdbfe;font-weight:600;";
+      const chkAddPreview = document.createElement("input");
+      chkAddPreview.type = "checkbox"; chkAddPreview.checked = true;
+      const spPv = document.createElement("span");
+      spPv.textContent = "🎨 Doplnit Light/Dark @Preview obálku (pro Google Android CLI PNG galerii)";
+      lblPv.appendChild(chkAddPreview); lblPv.appendChild(spPv);
+
+      botRowCtrl.appendChild(lblR8);
+      botRowCtrl.appendChild(lblPv);
+      ctrlBox.appendChild(topRowCtrl);
+      ctrlBox.appendChild(botRowCtrl);
       card.appendChild(ctrlBox);
 
       const logPre = document.createElement("pre");
@@ -9633,12 +10121,14 @@ jobs:
                 const mId = aTxt.match(/applicationId\s*=\s*["']([^"'$]+)["']/);
                 const wfTxt = await readRepoTextFile(tk, own, rp.name, shaMap, ".github/workflows/build.yml");
                 const mVer = wfTxt.match(/APP_VERSION:\s*["']?([0-9]+(?:\.[0-9]+)+)["']?/);
+                const hasR8Now = /isMinifyEnabled\s*=\s*true/.test(aTxt);
                 scanned.push({
                   repo: rp.name,
                   branch: br,
                   kind: "migrated",
                   appId: (mId && mId[1]) ? mId[1].trim() : ("cz.mares." + rp.name.toLowerCase()),
                   appVer: (mVer && mVer[1]) ? mVer[1].trim() : "1.0",
+                  badges: hasR8Now ? ["🗜️ R8 aktivní"] : ["⚪ R8 vypnuto"],
                   reason: "Již na Variantě 2 (:composeApp + :androidApp)"
                 });
                 return;
@@ -9676,7 +10166,7 @@ jobs:
 
               const badges = [];
               const warns = [];
-              if (compTxt.indexOf("androidx.credentials") !== -1) badges.push("🔑 CredentialManager 1.6.0");
+              if (compTxt.indexOf("androidx.credentials") !== -1) badges.push("🔑 Credentials v Gradle");
               if (/serialization/.test(compTxt) || /serialization/.test(rootTxt)) badges.push("📦 Serialization");
               if (Array.from(shaMap.keys()).some(function(p) { return p.indexOf("composeApp/src/androidMain/assets/") === 0; })) badges.push("📁 Assets");
               if (Array.from(shaMap.keys()).some(function(p) { return p.indexOf("composeApp/src/commonMain/composeResources/") === 0; })) warns.push("⚠️ composeResources (otestuj samostatně)");
@@ -9766,7 +10256,7 @@ jobs:
 
           const right = document.createElement("div");
           right.style.cssText = "font-size:12px;font-weight:600;white-space:nowrap;color:" + (item.kind === "ready" ? "#6ee7b7" : (item.kind === "migrated" ? "#a5b4fc" : "#94a3b8")) + ";";
-          right.textContent = item.kind === "ready" ? "🟢 K migraci" : (item.kind === "migrated" ? "✅ Varianta 2 (obnovit build.yml)" : ("⚪ " + item.reason));
+          right.textContent = item.kind === "ready" ? "🟢 K migraci" : (item.kind === "migrated" ? "✅ Varianta 2 (aktualizovat build.yml)" : ("⚪ " + item.reason));
 
           row.appendChild(left);
           row.appendChild(right);
@@ -9801,6 +10291,8 @@ jobs:
           if (picked.length === 0) return;
 
           const runCiNow = chkRunCi.checked;
+          const enableR8 = chkEnableR8.checked;
+          const addPreview = chkAddPreview.checked;
           const incIos = (selMode.value === "both");
           if (runCiNow && !isLt(picked.length, 4)) {
             const sure = window.confirm("Máš zapnuté okamžité spuštění buildu pro " + picked.length + " projektů naráz. Chceš opravdu pokračovat (nebo raději nejdřív odškrtnout ⚡ Spustit build)?");
@@ -9834,14 +10326,14 @@ jobs:
                   base_tree: headCom.tree.sha,
                   tree: [{ path: ".github/workflows/build.yml", mode: "100644", type: "blob", sha: bWf.sha }]
                 });
-                const msgUp = "Aktualizace build.yml pro Variantu 2 (AGP 9.5.3 + SDK 37.2 + concurrency)" + (runCiNow ? "" : " [skip ci]");
+                const msgUp = "Aktualizace build.yml pro Variantu 2 (Node 24 + Android CLI Audit & @Preview)" + (runCiNow ? "" : " [skip ci]");
                 const cmUp = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/commits", "POST", { message: msgUp, tree: trUp.sha, parents: [headSha] });
                 await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/refs/heads/" + encodeURIComponent(item.branch), "PATCH", { sha: cmUp.sha, force: false });
                 if (runCiNow) {
                   try { await migApi(tk, "/repos/" + own + "/" + item.repo + "/actions/workflows/build.yml/dispatches", "POST", { ref: item.branch }); } catch (_) {}
                 }
                 okDone++;
-                addModalLog("✅ " + item.repo + ": build.yml aktualizován" + (runCiNow ? " a build běží (bez duplicit)!" : " ([skip ci])."));
+                addModalLog("✅ " + item.repo + ": build.yml aktualizován na Node 24 + Android CLI" + (runCiNow ? " a build spuštěn!" : " ([skip ci])."));
                 continue;
               }
 
@@ -9852,10 +10344,28 @@ jobs:
               const oldRoot = await readRepoTextFile(tk, own, item.repo, shaMap, "build.gradle.kts");
               const oldComp = await readRepoTextFile(tk, own, item.repo, shaMap, "composeApp/build.gradle.kts");
               const oldToml = await readRepoTextFile(tk, own, item.repo, shaMap, "gradle/libs.versions.toml");
+              const oldProguard = await readRepoTextFile(tk, own, item.repo, shaMap, "composeApp/proguard-rules.pro");
+
+              // Sken všech .kt souborů v repozitáři (skutečné použití CredentialManager + existující @Preview + bezparametrové App())
+              const allKtPaths = Array.from(shaMap.keys()).filter(function(p) { return p.slice(-3) === ".kt"; });
+              const ktContents = await Promise.all(allKtPaths.map(function(kp) { return readRepoTextFile(tk, own, item.repo, shaMap, kp); }));
+              let usesCredentialsInCode = false;
+              let hasExistingPreview = false;
+              let hasZeroArgAppFun = false;
+              for (let ki = 0; isLt(ki, ktContents.length); ki++) {
+                const kt = ktContents[ki];
+                if (kt.indexOf("CredentialManager") !== -1 || kt.indexOf("androidx.credentials") !== -1) usesCredentialsInCode = true;
+                if (kt.indexOf("@Preview") !== -1) hasExistingPreview = true;
+                if (/\bfun\s+App\s*\(\s*\)/.test(kt)) hasZeroArgAppFun = true;
+              }
 
               const hasSer = /serialization/.test(oldComp) || /serialization/.test(oldRoot) || /serialization/.test(oldToml);
               const hasGs = /google-services/.test(oldComp) || shaMap.has("composeApp/google-services.json");
-              const isMinify = /isMinifyEnabled\s*=\s*true/.test(oldComp);
+              const useR8Final = enableR8 || /isMinifyEnabled\s*=\s*true/.test(oldComp);
+
+              if (!usesCredentialsInCode && oldComp.indexOf("androidx.credentials") !== -1) {
+                addModalLog("  🧹 Odebírám nepoužité androidx.credentials (čistý manifest bez USE_BIOMETRIC).");
+              }
 
               let newSettings = oldSettings.trim();
               if (!newSettings) {
@@ -9873,8 +10383,9 @@ jobs:
               newSettings = newSettings + NL;
 
               const newRoot = buildRootGradleV2(oldRoot, hasSer);
-              const newComp = transformComposeKtsToV2(oldComp, item.appNamespace, item.minSdkVal, hasSer);
-              const newAndApp = buildAndroidAppGradleV2(item.appNamespace, item.appId, item.minSdkVal, isMinify, hasGs);
+              const newComp = transformComposeKtsToV2(oldComp, item.appNamespace, item.minSdkVal, hasSer, usesCredentialsInCode);
+              const newAndApp = buildAndroidAppGradleV2(item.appNamespace, item.appId, item.minSdkVal, useR8Final, hasGs);
+              const newProguard = buildSafeKmpProguardRules(oldProguard);
               const newGradleProps = [
                 "org.gradle.jvmargs=-Xmx4096M -Dfile.encoding=UTF-8",
                 "kotlin.code.style=official",
@@ -9895,6 +10406,7 @@ jobs:
 
               const treeMap = new Map();
               let mainActSrcPath = "";
+              let mainActDstPath = "";
 
               for (let ti = 0; isLt(ti, fullTr.tree.length); ti++) {
                 const it = fullTr.tree[ti];
@@ -9917,9 +10429,11 @@ jobs:
                 } else if (p.indexOf("composeApp/src/androidMain/kotlin/") === 0 && p.slice(-16) === "/MainActivity.kt") {
                   mainActSrcPath = p;
                   dst = "androidApp/src/main/kotlin/" + p.slice("composeApp/src/androidMain/kotlin/".length);
+                  mainActDstPath = dst;
                 } else if (p.indexOf("composeApp/src/androidMain/java/") === 0 && p.slice(-16) === "/MainActivity.kt") {
                   mainActSrcPath = p;
                   dst = "androidApp/src/main/java/" + p.slice("composeApp/src/androidMain/java/".length);
+                  mainActDstPath = dst;
                 }
 
                 treeMap.set(dst, { path: dst, mode: it.mode || "100644", type: "blob", sha: it.sha });
@@ -9932,6 +10446,7 @@ jobs:
                 { path: "gradle/wrapper/gradle-wrapper.properties", content: newWrapperProps },
                 { path: "composeApp/build.gradle.kts", content: newComp },
                 { path: "androidApp/build.gradle.kts", content: newAndApp },
+                { path: "androidApp/proguard-rules.pro", content: newProguard },
                 { path: ".github/workflows/build.yml", content: wfYaml }
               ];
 
@@ -9950,13 +10465,22 @@ jobs:
                     }).join(NL);
                     const onlyMainAct = hdrLines + NL + NL + maBlk.full + NL;
                     const remainActuals = (maContent.slice(0, maBlk.start) + NL + maContent.slice(maBlk.end)).trim() + NL;
-                    const dstMainPath = mainActSrcPath.indexOf("composeApp/src/androidMain/kotlin/") === 0
-                      ? ("androidApp/src/main/kotlin/" + mainActSrcPath.slice("composeApp/src/androidMain/kotlin/".length))
-                      : ("androidApp/src/main/java/" + mainActSrcPath.slice("composeApp/src/androidMain/java/".length));
                     const actualsPath = mainActSrcPath.replace(/\/MainActivity\.kt$/, "/PlatformActuals.android.kt");
-                    filesToWrite.push({ path: dstMainPath, content: onlyMainAct });
+                    filesToWrite.push({ path: mainActDstPath, content: onlyMainAct });
                     filesToWrite.push({ path: actualsPath, content: remainActuals });
                   }
+                }
+
+                if (addPreview && !hasExistingPreview && hasZeroArgAppFun && /\bApp\s*\(\s*\)/.test(maContent) && mainActDstPath) {
+                  const mPk = maContent.match(/^\s*package\s+([a-zA-Z0-9_.]+)/m);
+                  const maPkg = (mPk && mPk[1]) ? mPk[1].trim() : item.appNamespace;
+                  const czImports = maContent.split(NL).filter(function(ln) {
+                    const t = ln.trim();
+                    return t.indexOf("import ") === 0 && t.indexOf("cz.") !== -1;
+                  });
+                  const prevPath = mainActDstPath.replace(/\/MainActivity\.kt$/, "/AppPreviews.kt");
+                  filesToWrite.push({ path: prevPath, content: buildDefaultAppPreviewsKt(maPkg, czImports, item.repo) });
+                  addModalLog("  🎨 Přidána Light/Dark @Preview obálka: " + prevPath);
                 }
               }
 
@@ -9970,7 +10494,7 @@ jobs:
               }
 
               const newTree = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/trees", "POST", { tree: Array.from(treeMap.values()) });
-              const cMsg = "Migrace KMP na Variantu 2 (:composeApp + :androidApp, AGP 9.5.3, Gradle 9.9.3, SDK 37.2)" + (runCiNow ? "" : " [skip ci]");
+              const cMsg = "Migrace KMP na Variantu 2 (:composeApp + :androidApp, AGP 9.5.3, SDK 37.2" + (useR8Final ? ", R8" : "") + ", Node 24)" + (runCiNow ? "" : " [skip ci]");
               const newCom = await migApi(tk, "/repos/" + own + "/" + item.repo + "/git/commits", "POST", {
                 message: cMsg,
                 tree: newTree.sha,
@@ -9984,7 +10508,7 @@ jobs:
 
               item.kind = "migrated";
               okDone++;
-              const msgOk = "✅ " + item.repo + " převeden na Variantu 2 (" + newCom.sha.slice(0, 7) + ")" + (runCiNow ? " — build běží (bez duplicit)!" : " [skip ci]");
+              const msgOk = "✅ " + item.repo + " převeden na Variantu 2" + (useR8Final ? " + R8" : "") + " (" + newCom.sha.slice(0, 7) + ")" + (runCiNow ? " — build běží!" : " [skip ci]");
               addModalLog(msgOk);
               if (typeof window.log === "function") window.log(msgOk, "ok");
             } catch (err) {
@@ -10027,7 +10551,7 @@ jobs:
         else container.appendChild(btn);
       }
       btn.style.cssText = "flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:2px;background:rgba(99,102,241,0.18);border:1px solid rgba(129,140,248,0.58);color:#e0e7ff;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;";
-      btn.textContent = "🔄 Migrace KMP na AGP 9.5 (Varianta 2)";
+      btn.textContent = "🔄 Migrace KMP na AGP 9.5 (Varianta 2 + R8)";
       btn.onclick = function() { window.openAgp9MigratorModal(); };
     }
 
