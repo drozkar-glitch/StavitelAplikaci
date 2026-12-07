@@ -8674,6 +8674,55 @@ jobs:
     renderPreflightBox();
     setTimeout(function() { mountDoctorButton(); renderPreflightBox(); }, 350);
   })();
+/* STAVITEL_GFX_CHECKBOX_AND_FOLDABLE_DL_FIX */
+(function installGfxCheckboxAndDownloadEnhancer() {
+    const NL = String.fromCharCode(10);
+    const GT = String.fromCharCode(62);
+    function isLt(a, b) { return String(a - b).charAt(0) === "-"; }
+
+    let st = document.getElementById("stavitelGfxUiFixCss");
+    if (!st) {
+      st = document.createElement("style");
+      st.id = "stavitelGfxUiFixCss";
+      document.head.appendChild(st);
+    }
+    st.textContent = [
+      'input[type="checkbox"], input[type="radio"] { width: 16px !important; height: 16px !important; min-width: 16px !important; max-width: 16px !important; padding: 0 !important; margin: 0 !important; flex: 0 0 16px !important; accent-color: #8b5cf6; cursor: pointer; vertical-align: middle; }',
+      "#stavitelGfxModal " + GT + " div { max-width: 960px !important; }"
+    ].join(NL);
+
+    function enhanceGfxCards() {
+      const modal = document.getElementById("stavitelGfxModal");
+      if (!modal) return;
+      const sel = document.getElementById("projectSelect");
+      const repo = (sel && sel.value && sel.value !== "__NEW__") ? String(sel.value).trim() : "App";
+      const imgs = modal.querySelectorAll("img");
+      for (let i = 0; isLt(i, imgs.length); i++) {
+        const im = imgs[i];
+        const card = im.parentElement;
+        if (!card || card.querySelector(".stavitel-dl-png")) continue;
+        const src = String(im.getAttribute("src") || "");
+        if (src.indexOf("blob:") !== 0) continue;
+        const sp = card.querySelector("label span");
+        const rawLbl = sp ? String(sp.textContent || "snimek") : ("snimek_" + (i + 1));
+        const slug = rawLbl.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toLowerCase();
+        const dl = document.createElement("a");
+        dl.className = "stavitel-dl-png";
+        dl.href = src;
+        dl.download = repo + "_" + (slug || ("gfx_" + (i + 1))) + ".png";
+        dl.textContent = "💾 Stáhnout PNG";
+        dl.style.cssText = "text-align:center;padding:5px 8px;border-radius:8px;background:rgba(15,23,42,0.75);border:1px solid #475569;color:#cbd5e1;font-size:11.5px;font-weight:600;text-decoration:none;display:block;";
+        card.appendChild(dl);
+      }
+    }
+
+    if (!window.__stavitelGfxObserverBound) {
+      window.__stavitelGfxObserverBound = true;
+      const obs = new MutationObserver(function() { enhanceGfxCards(); });
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
+    enhanceGfxCards();
+  })();
 </script>
 <script id="agp9Variant2AndMigratorScript">
 /* STAVITEL_AGP9_VARIANT2_AND_MIGRATOR_V3_R8_NODE24_CLI */
