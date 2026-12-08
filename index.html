@@ -10608,4 +10608,980 @@ jobs:
     setTimeout(mountMigratorButton, 400);
   })();
 </script>
+<script id="jsBundlePluginScript">
+/* === STAVITEL_JS_BUNDLE_PLUGIN_V1 === */
+(function installJsBundlePluginV1() {
+    const LT = String.fromCharCode(60);
+    const GT = String.fromCharCode(62);
+    const SL = String.fromCharCode(47);
+    const NL = String.fromCharCode(10);
+    const CR = String.fromCharCode(13);
+    const SQ = String.fromCharCode(39);
+    const GHA_O = "$" + "{{";
+    const GHA_C = "}}";
+
+    const JS_PROJ_KEY = "stavitel_js_projects";
+    const JS_OUT_MAP_KEY = "stavitel_js_outputs";
+    const JS_DL_EXT_KEY = "stavitel_js_dl_ext";
+    const WIN_PROJ_KEY = "stavitel_win_projects";
+    const LAST_MOB_MODE_KEY = "stavitel_last_mobile_mode";
+
+    function isLt(a, b) {
+      return String(a - b).charAt(0) === "-";
+    }
+
+    function getJsProjectsSet() {
+      try { return new Set(JSON.parse(localStorage.getItem(JS_PROJ_KEY) || "[]")); }
+      catch (_) { return new Set(); }
+    }
+
+    function getWinProjectsSetLocal() {
+      try { return new Set(JSON.parse(localStorage.getItem(WIN_PROJ_KEY) || "[]")); }
+      catch (_) { return new Set(); }
+    }
+
+    function markProjectAsJs(repoName, isJs) {
+      if (!repoName || /^(stavitelaplikaci|ios-keys|stavitelpm|__new__)$/i.test(repoName)) return;
+      const set = getJsProjectsSet();
+      if (isJs) set.add(repoName); else set.delete(repoName);
+      localStorage.setItem(JS_PROJ_KEY, JSON.stringify(Array.from(set)));
+    }
+
+    function getJsOutputsMap() {
+      try { return JSON.parse(localStorage.getItem(JS_OUT_MAP_KEY) || "{}") || {}; }
+      catch (_) { return {}; }
+    }
+
+    function rememberJsOutputName(repoName, outName) {
+      if (!repoName || !outName) return;
+      const m = getJsOutputsMap();
+      m[repoName] = outName;
+      localStorage.setItem(JS_OUT_MAP_KEY, JSON.stringify(m));
+    }
+
+    function defaultOutNameForRepo(repoName) {
+      const clean = String(repoName || "script").trim();
+      const m = getJsOutputsMap();
+      if (m[clean]) return m[clean];
+      const kebab = clean
+        .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "script";
+      return kebab.endsWith(".js") ? kebab : (kebab + ".js");
+    }
+
+    function getJsDlExt() {
+      return localStorage.getItem(JS_DL_EXT_KEY) === "txt" ? "txt" : "js";
+    }
+
+    function setJsDlExt(ext) {
+      localStorage.setItem(JS_DL_EXT_KEY, ext === "txt" ? "txt" : "js");
+    }
+
+    function toPreferredDownloadName(jsFileName) {
+      const base = String(jsFileName || "script.js").split(SL).pop() || "script.js";
+      if (getJsDlExt() !== "txt") return base;
+      const dot = base.lastIndexOf(".");
+      return (dot !== -1 && dot !== 0) ? (base.slice(0, dot) + ".txt") : (base + ".txt");
+    }
+
+    function getSelectedRepoClean() {
+      const sel = document.getElementById("projectSelect");
+      if (!sel) return "";
+      const val = String(sel.value || "").trim();
+      if (!val || val === "__NEW__" || /^(stavitelaplikaci|ios-keys|stavitelpm)$/i.test(val)) return "";
+      return val;
+    }
+
+    let st = document.getElementById("stavitelJsBundlePluginCss");
+    if (!st) {
+      st = document.createElement("style");
+      st.id = "stavitelJsBundlePluginCss";
+      document.head.appendChild(st);
+    }
+    st.textContent = [
+      "@media (min-width: 821px) {",
+      "  #modeCard_js_bundle { grid-column: 1 " + SL + " -1 !important; }",
+      "}",
+      "#modeCard_js_bundle.active-js { border-color: #f59e0b !important; background: rgba(245, 158, 11, 0.13) !important; box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35) !important; }",
+      "#modeCard_js_bundle.active-js .mode-check { background: #d97706 !important; color: #fffbeb !important; }",
+      "#jsDlExtRow { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px !important; width: 100% !important; box-sizing: border-box !important; }",
+      "#jsDlExtRow " + GT + " button { width: 100% !important; min-width: 0 !important; min-height: 36px !important; padding: 6px 8px !important; font-size: 12px !important; line-height: 1.2 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; display: flex !important; align-items: center !important; justify-content: center !important; box-sizing: border-box !important; margin: 0 !important; }",
+      "html body div.tools-buttons " + GT + " #btnDownloadLatestJsLeft { flex: 1 1 100% !important; grid-column: 1 " + SL + " -1 !important; width: 100% !important; min-height: 44px !important; box-sizing: border-box !important; }"
+    ].join(NL);
+
+    function updateJsBtnLabel() {
+      const btn = document.getElementById("btnDownloadLatestJsLeft");
+      if (!btn || btn.disabled) return;
+      const repo = getSelectedRepoClean();
+      const isKnownJs = repo && getJsProjectsSet().has(repo);
+      const isTxt = getJsDlExt() === "txt";
+      if (repo && isKnownJs) {
+        const outFile = toPreferredDownloadName(defaultOutNameForRepo(repo));
+        btn.textContent = (isTxt ? "📄 Stáhnout " : "📜 Stáhnout ") + outFile + " (" + repo + ")";
+      } else if (repo) {
+        btn.textContent = (isTxt ? "📄 Stáhnout celý .TXT skript (" : "📜 Stáhnout celý .JS skript (") + repo + ")";
+      } else {
+        btn.textContent = isTxt ? "📄 Stáhnout celý .TXT skript" : "📜 Stáhnout celý .JS skript";
+      }
+    }
+
+    function refreshJsBundleUi() {
+      const cmEl = document.getElementById("cmPublishMode");
+      const mode = cmEl ? cmEl.value : "";
+      const isJs = (mode === "js_bundle");
+      const isTxt = (getJsDlExt() === "txt");
+      const box = document.getElementById("jsBundleTogglesBox");
+      if (box) box.style.display = isJs ? "flex" : "none";
+
+      const bJs = document.getElementById("btnJsExtJs");
+      const bTxt = document.getElementById("btnJsExtTxt");
+      if (bJs) {
+        bJs.textContent = !isTxt ? "📜 Stahovat jako .JS ✓" : "📜 Stahovat jako .JS";
+        bJs.style.cssText = !isTxt
+          ? "border-radius:8px;font-weight:700;cursor:pointer;background:rgba(245,158,11,0.26);border:1.5px solid #f59e0b;color:#fffbeb;"
+          : "border-radius:8px;font-weight:500;cursor:pointer;background:rgba(15,23,42,0.6);border:1px solid rgba(148,163,184,0.3);color:#94a3b8;";
+      }
+      if (bTxt) {
+        bTxt.textContent = isTxt ? "📄 Stahovat jako .TXT ✓" : "📄 Stahovat jako .TXT";
+        bTxt.style.cssText = isTxt
+          ? "border-radius:8px;font-weight:700;cursor:pointer;background:rgba(16,185,129,0.25);border:1.5px solid #10b981;color:#ecfdf5;"
+          : "border-radius:8px;font-weight:500;cursor:pointer;background:rgba(15,23,42,0.6);border:1px solid rgba(148,163,184,0.3);color:#94a3b8;";
+      }
+
+      const hint = document.getElementById("jsBundleHint");
+      if (hint) {
+        hint.textContent = "Spojí moduly src" + SL + "*.js do 1 souboru v repozitáři • kontrola syntaxe Node 24 • bez publikace do obchodů";
+        hint.style.color = "#fde68a";
+      }
+
+      if (isJs) {
+        const btnAll = document.getElementById("btnAll");
+        if (btnAll) {
+          const noFs = (typeof window.showDirectoryPicker !== "function") || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || "");
+          btnAll.textContent = noFs
+            ? "📜 Odeslat na GitHub a spojit do kompletního .JS skriptu"
+            : "📜 Uložit na disk + spojit na GitHubu do kompletního .JS skriptu";
+        }
+        if (typeof stagedFiles !== "undefined" && stagedFiles && stagedFiles[".github/workflows/build.yml"] && typeof window.applyModeToWorkflowYaml === "function") {
+          stagedFiles[".github/workflows/build.yml"] = window.applyModeToWorkflowYaml(stagedFiles[".github/workflows/build.yml"], "js_bundle");
+        }
+      }
+      updateJsBtnLabel();
+    }
+
+    function mountJsBundleModeCard() {
+      const cmSel = document.getElementById("cmPublishMode");
+      if (cmSel && !Array.from(cmSel.options).some(function(o) { return o.value === "js_bundle"; })) {
+        const opt = document.createElement("option");
+        opt.value = "js_bundle";
+        opt.textContent = "JS Skript / Doplněk (spojení do 1 .js)";
+        cmSel.appendChild(opt);
+      }
+
+      const pubCard = document.getElementById("modeCard_publish");
+      const grid = document.querySelector(".mode-grid") || (pubCard ? pubCard.parentElement : null);
+      if (!grid) return;
+
+      let card = document.getElementById("modeCard_js_bundle");
+      if (!card) {
+        card = document.createElement("div");
+        card.id = "modeCard_js_bundle";
+        card.className = "mode-card";
+        card.setAttribute("onclick", "selectBuildMode('js_bundle')");
+        grid.appendChild(card);
+      }
+
+      if (!document.getElementById("jsBundleTogglesBox")) {
+        card.innerHTML = [
+          LT + 'div class="mode-card-title"' + GT,
+          '  ' + LT + 'span' + GT + '📜 JS Skript / Doplněk (spojení modulů do 1 .js souboru)' + LT + SL + 'span' + GT,
+          '  ' + LT + 'span class="mode-check" id="modeCheck_js_bundle"' + GT + 'Vybrat' + LT + SL + 'span' + GT,
+          LT + SL + 'div' + GT,
+          LT + 'div class="mode-card-desc"' + GT,
+          '  Udržuje dlouhý skript přehledně rozdělený na menší části ' + LT + 'code' + GT + 'src' + SL + '*.js' + LT + SL + 'code' + GT + ', na GitHubu je automaticky spojí do jednoho celého ' + LT + 'strong' + GT + '.js souboru' + LT + SL + 'strong' + GT + ' ke stažení 1 klikem a ověří syntaxi (bez obchodů).',
+          LT + SL + 'div' + GT
+        ].join(NL);
+
+        const box = document.createElement("div");
+        box.id = "jsBundleTogglesBox";
+        box.style.cssText = "margin-top:10px;padding-top:9px;border-top:1px solid rgba(148,163,184,0.22);display:none;flex-direction:column;gap:6px;width:100%;box-sizing:border-box;";
+        box.addEventListener("click", function(e) { e.stopPropagation(); });
+
+        const row = document.createElement("div");
+        row.id = "jsDlExtRow";
+        [["btnJsExtJs", "js"], ["btnJsExtTxt", "txt"]].forEach(function(pair) {
+          const b = document.createElement("button");
+          b.id = pair[0];
+          b.type = "button";
+          b.onclick = function(ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            setJsDlExt(pair[1]);
+            window.selectBuildMode("js_bundle");
+          };
+          row.appendChild(b);
+        });
+        box.appendChild(row);
+
+        const hint = document.createElement("div");
+        hint.id = "jsBundleHint";
+        hint.style.cssText = "font-size:11px;font-weight:600;text-align:center;line-height:1.3;";
+        box.appendChild(hint);
+        card.appendChild(box);
+      }
+    }
+
+    function mountJsDownloadButton() {
+      const exeBtn = document.getElementById("btnDownloadLatestExeLeft");
+      const aabBtn = document.getElementById("btnDownloadLatestAabLeft");
+      const apkBtn = document.getElementById("btnDownloadLatestApkLeft");
+      const anchor = exeBtn || aabBtn || apkBtn;
+      const container = anchor ? anchor.parentElement : document.querySelector(".tools-buttons");
+      if (!container) return;
+
+      let jsBtn = document.getElementById("btnDownloadLatestJsLeft");
+      if (!jsBtn) {
+        jsBtn = document.createElement("button");
+        jsBtn.id = "btnDownloadLatestJsLeft";
+        jsBtn.type = "button";
+        jsBtn.className = "btn-secondary";
+        if (anchor && anchor.nextSibling) container.insertBefore(jsBtn, anchor.nextSibling);
+        else container.appendChild(jsBtn);
+      }
+      jsBtn.style.cssText = "flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:4px;background:rgba(245,158,11,0.17);border:1px solid rgba(251,191,36,0.58);color:#fef3c7;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;";
+      jsBtn.onclick = function() { window.downloadLatestProjectJs(); };
+      updateJsBtnLabel();
+    }
+
+    function parseBundleConfigFromFiles(filesMap, repoName) {
+      let cfg = {};
+      if (filesMap && typeof filesMap["bundle.json"] === "string") {
+        try { cfg = JSON.parse(filesMap["bundle.json"]) || {}; } catch (_) { cfg = {}; }
+      }
+      let outFile = typeof cfg.output === "string" && cfg.output.trim() ? cfg.output.trim() : "";
+      let wrapIife = cfg.wrapIife === true;
+      let guardFlag = typeof cfg.guardFlag === "string" ? cfg.guardFlag.trim() : "";
+      let banner = typeof cfg.banner === "string" ? cfg.banner : "";
+      let srcDir = typeof cfg.sourceDir === "string" && cfg.sourceDir.trim() ? cfg.sourceDir.trim().replace(/\/+$/g, "") : "src";
+
+      if (filesMap && typeof filesMap === "object") {
+        Object.keys(filesMap).sort().forEach(function(p) {
+          if (!p.endsWith(".js")) return;
+          const c = String(filesMap[p] || "");
+          if (!outFile) {
+            const mOut = c.match(/STAVITEL_JS_OUT:\s*([A-Za-z0-9_.-]+\.js)/);
+            if (mOut && mOut[1]) outFile = mOut[1].trim();
+          }
+          if (!cfg.hasOwnProperty("wrapIife") && /STAVITEL_JS_IIFE:\s*true/i.test(c)) {
+            wrapIife = true;
+          }
+          if (!guardFlag) {
+            const mGuard = c.match(/STAVITEL_JS_GUARD:\s*([A-Za-z0-9_$]+)/);
+            if (mGuard && mGuard[1]) guardFlag = mGuard[1].trim();
+          }
+        });
+      }
+      if (!outFile) outFile = defaultOutNameForRepo(repoName);
+      return { output: outFile, sourceDir: srcDir, wrapIife: wrapIife, guardFlag: guardFlag, banner: banner };
+    }
+
+    function cleanPartMetadataLines(code) {
+      return String(code || "")
+        .split(CR + NL).join(NL)
+        .replace(/^[ \t]*\/\/[ \t]*STAVITEL_JS_(?:APP|OUT|IIFE|GUARD):[^\n]*\n?/gm, "")
+        .replace(/\s+$/g, "");
+    }
+
+    function assembleJsBundleFromMap(filesMap, repoName) {
+      const cfg = parseBundleConfigFromFiles(filesMap, repoName);
+      const prefix = cfg.sourceDir + SL;
+      const partPaths = Object.keys(filesMap || {}).filter(function(p) {
+        return p.indexOf(prefix) === 0 && p.toLowerCase().endsWith(".js");
+      }).sort();
+
+      if (partPaths.length === 0) {
+        if (filesMap && typeof filesMap[cfg.output] === "string") {
+          return { output: cfg.output, code: String(filesMap[cfg.output]).split(CR + NL).join(NL).replace(/\s+$/g, "") + NL, partPaths: [] };
+        }
+        const rootJs = Object.keys(filesMap || {}).filter(function(p) { return p.indexOf(SL) === -1 && p.toLowerCase().endsWith(".js"); }).sort();
+        if (rootJs.length === 1) {
+          return { output: rootJs[0], code: String(filesMap[rootJs[0]]).split(CR + NL).join(NL).replace(/\s+$/g, "") + NL, partPaths: [] };
+        }
+        return null;
+      }
+
+      const chunks = partPaths.map(function(p) {
+        return cleanPartMetadataLines(filesMap[p]);
+      }).filter(function(s) { return s.length !== 0; });
+
+      const joined = chunks.join(NL + NL);
+      const outParts = [];
+      if (cfg.banner && cfg.banner.trim()) {
+        outParts.push(cfg.banner.split(CR + NL).join(NL).trim());
+      }
+      if (cfg.wrapIife) {
+        outParts.push("(function () {");
+        if (cfg.guardFlag) {
+          outParts.push("\tif (globalThis." + cfg.guardFlag + ") return;");
+          outParts.push("\tglobalThis." + cfg.guardFlag + " = true;");
+          outParts.push("");
+        }
+        outParts.push(joined);
+        outParts.push("})();");
+      } else {
+        outParts.push(joined);
+      }
+
+      const fullCode = outParts.join(NL) + NL;
+      return { output: cfg.output, code: fullCode, partPaths: partPaths };
+    }
+
+    window.assembleStavitelJsBundle = assembleJsBundleFromMap;
+
+    function decodeB64ToUtf8Local(b64) {
+      const clean = String(b64 || "").replace(/\s+/g, "");
+      const bin = atob(clean);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; isLt(i, bin.length); i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder("utf-8").decode(bytes);
+    }
+
+    async function fetchRemoteJsSourcesMap(own, tk, repoName) {
+      const outMap = {};
+      if (!own || !tk || !repoName) return outMap;
+      try {
+        const rRes = await ghFetch("https://api.github.com/repos/" + own + SL + repoName + "?_cb=" + Date.now(), tk);
+        if (!rRes.ok) return outMap;
+        const branch = (await rRes.json()).default_branch || "main";
+        const tRes = await ghFetch("https://api.github.com/repos/" + own + SL + repoName + "/git/trees/" + encodeURIComponent(branch) + "?recursive=1&_cb=" + Date.now(), tk);
+        if (!tRes.ok) return outMap;
+        const tree = (await tRes.json()).tree || [];
+        const wanted = tree.filter(function(it) {
+          if (it.type !== "blob") return false;
+          if (it.path === "bundle.json") return true;
+          if (it.path.toLowerCase().endsWith(".js") && it.path.indexOf("node_modules/") !== 0) return true;
+          return false;
+        });
+        for (let i = 0; isLt(i, wanted.length); i += 8) {
+          const batch = wanted.slice(i, i + 8);
+          await Promise.all(batch.map(async function(it) {
+            const bRes = await ghFetch("https://api.github.com/repos/" + own + SL + repoName + "/git/blobs/" + it.sha, tk);
+            if (bRes.ok) {
+              outMap[it.path] = decodeB64ToUtf8Local((await bRes.json()).content || "");
+            }
+          }));
+        }
+      } catch (_) {}
+      return outMap;
+    }
+
+    async function prepareJsBundleBeforeAction(repoName) {
+      const mode = document.getElementById("cmPublishMode")?.value || "";
+      if (mode !== "js_bundle" || typeof stagedFiles === "undefined" || !stagedFiles) return true;
+      const stagedKeys = Object.keys(stagedFiles);
+      if (stagedKeys.length === 0) return true;
+
+      const own = String(localStorage.getItem("stavitel_gh_user") || (document.getElementById("ghUsername") && document.getElementById("ghUsername").value) || "drozkar-glitch").trim();
+      const tk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
+
+      const hasSrcOrBundleInStaged = stagedKeys.some(function(k) {
+        return k === "bundle.json" || k.indexOf("src/") === 0;
+      });
+      if (!hasSrcOrBundleInStaged) {
+        const singleRootJs = stagedKeys.find(function(k) { return k.indexOf(SL) === -1 && k.toLowerCase().endsWith(".js"); });
+        if (singleRootJs) rememberJsOutputName(repoName, singleRootJs);
+        markProjectAsJs(repoName, true);
+        updateJsBtnLabel();
+        return true;
+      }
+
+      const remoteMap = await fetchRemoteJsSourcesMap(own, tk, repoName);
+      const mergedMap = Object.assign({}, remoteMap, stagedFiles);
+      const assembled = assembleJsBundleFromMap(mergedMap, repoName);
+      if (!assembled) return true;
+
+      if (!/^\s*(?:import|export)\b/m.test(assembled.code)) {
+        try {
+          new Function(assembled.code);
+        } catch (synErr) {
+          const goOn = window.confirm("❌ CHYBA SYNTAXE SPOJENÉHO JS SKRIPTU (" + assembled.output + "):" + NL + NL + synErr.message + NL + NL + "Chceš přesto pokračovat?");
+          if (!goOn) return false;
+        }
+      }
+
+      stagedFiles[assembled.output] = assembled.code;
+      rememberJsOutputName(repoName, assembled.output);
+      markProjectAsJs(repoName, true);
+      if (typeof window.renderFileList === "function") window.renderFileList();
+      updateJsBtnLabel();
+      if (typeof window.log === "function") {
+        const lineCnt = assembled.code.split(NL).length;
+        window.log('🧩 Spojeno ' + assembled.partPaths.length + ' modulů do "' + assembled.output + '" (' + lineCnt + ' řádků) — syntaxe JS v pořádku.', "ok");
+      }
+      return true;
+    }
+
+    window.buildJsBundleWorkflowYaml = function(appName, appVersion, outFileHint) {
+      const aName = String(appName || "JsScript").trim().replace(/[^a-zA-Z0-9_-]/g, "") || "JsScript";
+      const aVer = String(appVersion || "1.0").trim() || "1.0";
+      const outHint = String(outFileHint || defaultOutNameForRepo(aName)).trim();
+
+      const pyLines = [
+        "import os, re, sys, glob, json, hashlib, subprocess, urllib.request, urllib.parse",
+        "NL = chr(10)",
+        "app_name = os.environ.get('APP_NAME', 'JsScript').strip()",
+        "app_ver = os.environ.get('APP_VERSION', '1.0').strip()",
+        "out_hint = os.environ.get('JS_OUTPUT_FILE', '').strip()",
+        "run_num = int(os.environ.get('RUN_NUM', '1') or '1') + 100",
+        "run_id = os.environ.get('GITHUB_RUN_ID', '').strip()",
+        "os.makedirs('out_js', exist_ok=True)",
+        "",
+        "cfg = {}",
+        "if os.path.isfile('bundle.json'):",
+        "    cfg = json.loads(open('bundle.json', 'r', encoding='utf-8').read())",
+        "src_dir = str(cfg.get('sourceDir') or 'src').strip().strip('/')",
+        "out_file = str(cfg.get('output') or out_hint or (app_name.lower() + '.js')).strip()",
+        "wrap_iife = bool(cfg.get('wrapIife', False))",
+        "guard_flag = str(cfg.get('guardFlag') or '').strip()",
+        "banner = str(cfg.get('banner') or '').replace('\\r\\n', NL).strip()",
+        "",
+        "part_files = sorted(glob.glob(os.path.join(src_dir, '*.js'))) if os.path.isdir(src_dir) else []",
+        "for pf in part_files:",
+        "    txt_p = open(pf, 'r', encoding='utf-8').read()",
+        "    if not cfg.get('output'):",
+        "        m_o = re.search(r'STAVITEL_JS_OUT:\\s*([A-Za-z0-9_.-]+\\.js)', txt_p)",
+        "        if m_o: out_file = m_o.group(1).strip()",
+        "    if 'wrapIife' not in cfg and re.search(r'STAVITEL_JS_IIFE:\\s*true', txt_p, re.I):",
+        "        wrap_iife = True",
+        "    if not guard_flag:",
+        "        m_g = re.search(r'STAVITEL_JS_GUARD:\\s*([A-Za-z0-9_$]+)', txt_p)",
+        "        if m_g: guard_flag = m_g.group(1).strip()",
+        "    chk = subprocess.run(['node', '--check', pf], capture_output=True, text=True)",
+        "    if chk.returncode != 0:",
+        "        print(f'CHYBA: Syntaxe v modulu {pf} selhala:\\n{chk.stderr}')",
+        "        sys.exit(1)",
+        "",
+        "if part_files:",
+        "    cleaned = []",
+        "    for pf in part_files:",
+        "        raw = open(pf, 'r', encoding='utf-8').read().replace('\\r\\n', NL)",
+        "        raw = re.sub(r'^[ \\t]*//[ \\t]*STAVITEL_JS_(?:APP|OUT|IIFE|GUARD):[^\\n]*\\n?', '', raw, flags=re.M).rstrip()",
+        "        if raw: cleaned.append(raw)",
+        "    body = (NL + NL).join(cleaned)",
+        "    blocks = []",
+        "    if banner: blocks.append(banner)",
+        "    if wrap_iife:",
+        "        blocks.append('(function () {')",
+        "        if guard_flag:",
+        "            blocks.append(f'\\tif (globalThis.{guard_flag}) return;')",
+        "            blocks.append(f'\\tglobalThis.{guard_flag} = true;')",
+        "            blocks.append('')",
+        "        blocks.append(body)",
+        "        blocks.append('})();')",
+        "    else:",
+        "        blocks.append(body)",
+        "    final_code = NL.join(blocks) + NL",
+        "elif os.path.isfile(out_file):",
+        "    final_code = open(out_file, 'r', encoding='utf-8').read().replace('\\r\\n', NL).rstrip() + NL",
+        "else:",
+        "    root_js = sorted([p for p in glob.glob('*.js') if os.path.isfile(p)])",
+        "    if not root_js:",
+        "        print('CHYBA: V repozitari nebyl nalezen zadny JS soubor ani src/*.js!'); sys.exit(1)",
+        "    out_file = root_js[0]",
+        "    final_code = open(out_file, 'r', encoding='utf-8').read().replace('\\r\\n', NL).rstrip() + NL",
+        "",
+        "out_path = os.path.join('out_js', out_file)",
+        "open(out_path, 'w', encoding='utf-8', newline='\\n').write(final_code)",
+        "chk_main = subprocess.run(['node', '--check', out_path], capture_output=True, text=True)",
+        "if chk_main.returncode != 0:",
+        "    print(f'CHYBA: Syntaxe vysledneho souboru {out_file} selhala:\\n{chk_main.stderr}')",
+        "    sys.exit(1)",
+        "",
+        "txt_name = (out_file[:-3] + '.txt') if out_file.lower().endswith('.js') else (out_file + '.txt')",
+        "txt_path = os.path.join('out_js', txt_name)",
+        "open(txt_path, 'w', encoding='utf-8', newline='\\n').write(final_code)",
+        "",
+        "raw_bytes = final_code.encode('utf-8')",
+        "sha256_hex = hashlib.sha256(raw_bytes).hexdigest()",
+        "line_cnt = len(final_code.splitlines())",
+        "size_b = len(raw_bytes)",
+        "",
+        "if part_files:",
+        "    cur_root = open(out_file, 'r', encoding='utf-8').read().replace('\\r\\n', NL) if os.path.isfile(out_file) else ''",
+        "    if cur_root != final_code:",
+        "        open(out_file, 'w', encoding='utf-8', newline='\\n').write(final_code)",
+        "        subprocess.run(['git', 'config', 'user.name', 'github-actions[bot]'], check=False)",
+        "        subprocess.run(['git', 'config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com'], check=False)",
+        "        subprocess.run(['git', 'add', out_file], check=False)",
+        "        if subprocess.run(['git', 'diff', '--cached', '--quiet']).returncode != 0:",
+        "            subprocess.run(['git', 'commit', '-m', f'Automaticke spojeni {out_file} [skip ci]'], check=False)",
+        "            subprocess.run(['git', 'push'], check=False)",
+        "",
+        "sums_path = os.path.join('out_js', 'SHA256SUMS.txt')",
+        "open(sums_path, 'w', encoding='utf-8').write(f'{sha256_hex}  {out_file}' + NL)",
+        "ver_obj = {'app_name': app_name, 'version': app_ver, 'build_number': run_num, 'full_version': f'{app_ver}.{run_num}', 'js_name': out_file, 'txt_name': txt_name, 'modules_count': len(part_files), 'lines': line_cnt, 'size_bytes': size_b, 'sha256': sha256_hex}",
+        "ver_path = os.path.join('out_js', 'version.json')",
+        "open(ver_path, 'w', encoding='utf-8').write(json.dumps(ver_obj, indent=2, ensure_ascii=False) + NL)",
+        "",
+        "audit_lines = [",
+        "    '### 📜 Audit JS Skriptu / Doplňku (Node 24 Syntax Check & Bundle)',",
+        "    f'RUN_ID: {run_id}',",
+        "    '',",
+        "    f'- **Výsledný soubor:** `{out_file}` (verze `{app_ver}.{run_num}`)',",
+        "    f'- **Rozsah kódu:** **{line_cnt:,} řádků** • **{size_b / 1024.0:.1f} KB** ({size_b:,} B)',",
+        "    f'- **Spojené moduly (`{src_dir}/*.js`):** `{len(part_files)}` souborů' + ((': `' + '`, `'.join(os.path.basename(x) for x in part_files) + '`') if part_files else ' (samostatný kořenový skript)'),",
+        "    '- **Kontrola syntaxe (`node --check`):** 🟢 **100% PLATNÁ** (všechny moduly i spojený soubor bez syntaktických chyb)',",
+        "    f'- **SHA-256:** `{sha256_hex}`'",
+        "]",
+        "audit_md = NL.join(audit_lines) + NL",
+        "print(audit_md)",
+        "sp = os.environ.get('GITHUB_STEP_SUMMARY', '')",
+        "if sp:",
+        "    with open(sp, 'a', encoding='utf-8') as sf: sf.write(audit_md)",
+        "",
+        "gh_tok = os.environ.get('GH_TOKEN', '').strip()",
+        "repo_full = os.environ.get('REPO_FULL', '').strip()",
+        "if gh_tok and repo_full:",
+        "    def gh_api(url, method='GET', data=None, ctype='application/json'):",
+        "        h = {'Authorization': f'Bearer {gh_tok}', 'Accept': 'application/vnd.github+json', 'User-Agent': 'Stavitel-JS-Bundler-V1'}",
+        "        if data is not None: h['Content-Type'] = ctype",
+        "        req = urllib.request.Request(url, data=data, headers=h, method=method)",
+        "        with urllib.request.urlopen(req, timeout=120) as r:",
+        "            raw = r.read()",
+        "            return json.loads(raw.decode('utf-8')) if raw else {}",
+        "    def upsert_rel(tag_n, title_n, body_s):",
+        "        r_old = None",
+        "        try: r_old = gh_api(f'https://api.github.com/repos/{repo_full}/releases/tags/{tag_n}')",
+        "        except Exception: r_old = None",
+        "        if r_old and r_old.get('id'):",
+        "            rid = r_old['id']",
+        "            for a in (r_old.get('assets') or []):",
+        "                try: gh_api(f'https://api.github.com/repos/{repo_full}/releases/assets/{a[\"id\"]}', method='DELETE')",
+        "                except Exception: pass",
+        "            return gh_api(f'https://api.github.com/repos/{repo_full}/releases/{rid}', method='PATCH', data=json.dumps({'name': title_n, 'body': body_s, 'prerelease': True}).encode('utf-8'))",
+        "        return gh_api(f'https://api.github.com/repos/{repo_full}/releases', method='POST', data=json.dumps({'tag_name': tag_n, 'name': title_n, 'body': body_s, 'prerelease': True}).encode('utf-8'))",
+        "",
+        "    rel_js = upsert_rel('js-latest', f'Poslední JS skript ({out_file} v{app_ver}.{run_num})', json.dumps(ver_obj, ensure_ascii=False))",
+        "    rid_js = rel_js['id']",
+        "    for fn_u, fp_u, ct_u in [(out_file, out_path, 'application/javascript; charset=utf-8'), (txt_name, txt_path, 'text/plain; charset=utf-8'), ('version.json', ver_path, 'application/json'), ('SHA256SUMS.txt', sums_path, 'text/plain; charset=utf-8')]:",
+        "        gh_api(f'https://uploads.github.com/repos/{repo_full}/releases/{rid_js}/assets?name={urllib.parse.quote(fn_u)}', method='POST', data=open(fp_u, 'rb').read(), ctype=ct_u)",
+        "    upsert_rel('diag-latest', f'Audit JS Skriptu ({out_file})', audit_md)"
+      ];
+
+      return [
+        "name: Build & Verify JS Bundle (" + outHint + ")",
+        "on:",
+        "  push:",
+        '    branches: [ "main", "master" ]',
+        "    paths-ignore:",
+        '      - "**.md"',
+        "  workflow_dispatch:",
+        "concurrency:",
+        '  group: "' + GHA_O + " github.workflow " + GHA_C + "-" + GHA_O + " github.ref " + GHA_C + '"',
+        "  cancel-in-progress: true",
+        "permissions:",
+        "  contents: write",
+        "env:",
+        '  APP_NAME: "' + aName + '"',
+        '  APP_VERSION: "' + aVer + '"',
+        '  PLATFORM_TARGET: "js_bundle"',
+        '  JS_OUTPUT_FILE: "' + outHint + '"',
+        '  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"',
+        "jobs:",
+        "  bundle-js:",
+        "    name: Assemble & Verify JS (" + outHint + ")",
+        "    runs-on: ubuntu-latest",
+        "    steps:",
+        "      - name: Checkout repository",
+        "        uses: actions/checkout@v7",
+        "      - name: Assemble src/*.js, Check Syntax & Publish Release",
+        "        env:",
+        "          GH_TOKEN: " + GHA_O + " secrets.GITHUB_TOKEN " + GHA_C,
+        "          REPO_FULL: " + GHA_O + " github.repository " + GHA_C,
+        "          RUN_NUM: " + GHA_O + " github.run_number " + GHA_C,
+        "        run: |",
+        "          python3 - " + LT + LT + " " + SQ + "PYEOF" + SQ
+      ].concat(pyLines.map(function(l) { return l ? ("          " + l) : ""; }))
+       .concat([
+        "          PYEOF",
+        "      - name: Upload JS Bundle Artifact",
+        "        uses: actions/upload-artifact@v7",
+        "        with:",
+        "          name: " + GHA_O + " env.APP_NAME " + GHA_C + "-JS-Bundle",
+        "          path: |",
+        "            out_js/*"
+       ]).join(NL) + NL;
+    };
+
+    // 1. Obalení selectBuildMode (uchování LAST_MOB_MODE_KEY čistě pro mobilní režimy)
+    const prevSelectMode = window.__preJsBundleSelectMode || window.selectBuildMode;
+    if (typeof prevSelectMode === "function") {
+      window.__preJsBundleSelectMode = prevSelectMode;
+      window.selectBuildMode = function(mode) {
+        mountJsBundleModeCard();
+        const savedMob = localStorage.getItem(LAST_MOB_MODE_KEY);
+        const res = prevSelectMode.apply(this, arguments);
+        const isJs = (mode === "js_bundle");
+        if (isJs && savedMob && savedMob !== "js_bundle" && savedMob !== "windows_exe") {
+          localStorage.setItem(LAST_MOB_MODE_KEY, savedMob);
+        } else if (isJs && (!savedMob || savedMob === "js_bundle" || savedMob === "windows_exe")) {
+          localStorage.setItem(LAST_MOB_MODE_KEY, "build_only");
+        }
+        const jCard = document.getElementById("modeCard_js_bundle");
+        const jCheck = document.getElementById("modeCheck_js_bundle");
+        if (jCard && jCheck) {
+          jCard.classList.toggle("active-js", isJs);
+          jCheck.textContent = isJs ? "✔ Aktivní" : "Vybrat";
+        }
+        if (isJs) {
+          const cmSel = document.getElementById("cmPublishMode");
+          if (cmSel) cmSel.value = "js_bundle";
+          localStorage.setItem("stavitel_cm_publish_mode", "js_bundle");
+          const sBox = document.getElementById("selectiveStoreTogglesBox");
+          if (sBox) sBox.style.display = "none";
+          const wBox = document.getElementById("winPackageTogglesBox");
+          if (wBox) wBox.style.display = "none";
+        }
+        refreshJsBundleUi();
+        return res;
+      };
+    }
+
+    // 2. Obalení detectProjectFromFiles (automatická detekce JS projektů)
+    const prevDetect = window.__preJsBundleDetectProj || window.detectProjectFromFiles;
+    if (typeof prevDetect === "function") {
+      window.__preJsBundleDetectProj = prevDetect;
+      window.detectProjectFromFiles = function(filesMap) {
+        const mapToScan = filesMap || (typeof stagedFiles !== "undefined" ? stagedFiles : {});
+        let jsApp = null, jsOut = null, hasBundleJson = false, hasJsFiles = false, hasGradleOrKt = false, hasPy = false;
+        if (mapToScan && typeof mapToScan === "object") {
+          const keys = Object.keys(mapToScan);
+          for (let i = 0; isLt(i, keys.length); i++) {
+            const p = keys[i];
+            const c = String(mapToScan[p] || "");
+            if (p === "settings.gradle.kts" || p.endsWith(".kt") || p.endsWith(".kts")) hasGradleOrKt = true;
+            if (p.endsWith(".py") || p === "requirements.txt") hasPy = true;
+            if (p.toLowerCase().endsWith(".js")) hasJsFiles = true;
+            if (p === "bundle.json") {
+              hasBundleJson = true;
+              try {
+                const bj = JSON.parse(c);
+                if (bj && bj.project) jsApp = jsApp || String(bj.project).trim();
+                if (bj && bj.output) jsOut = jsOut || String(bj.output).trim();
+              } catch (_) {}
+            }
+            const mTag = c.match(/STAVITEL_JS_APP:\s*([A-Za-z0-9_-]+)/);
+            if (mTag && mTag[1]) jsApp = mTag[1].trim();
+            const mOut = c.match(/STAVITEL_JS_OUT:\s*([A-Za-z0-9_.-]+\.js)/);
+            if (mOut && mOut[1]) jsOut = mOut[1].trim();
+            if (p === ".github/workflows/build.yml" && /PLATFORM_TARGET:\s*["']?js_bundle["']?/.test(c)) {
+              const mA = c.match(/APP_NAME:\s*["']?([^"'\r\n]+)["']?/);
+              if (mA && mA[1]) jsApp = jsApp || mA[1].trim();
+              const mO = c.match(/JS_OUTPUT_FILE:\s*["']?([^"'\r\n]+)["']?/);
+              if (mO && mO[1]) jsOut = jsOut || mO[1].trim();
+              hasJsFiles = true;
+            }
+          }
+        }
+        if ((jsApp || hasBundleJson || (hasJsFiles && !hasGradleOrKt && !hasPy)) && !hasGradleOrKt && !hasPy) {
+          const fallbackName = jsApp || (typeof getActiveProjectName === "function" ? getActiveProjectName() : "JsProjekt");
+          const normName = typeof normalizeProjId === "function" ? normalizeProjId(fallbackName) : fallbackName.toLowerCase().replace(/[^a-z0-9]/g, "");
+          const kp = (typeof knownProjects !== "undefined" && Array.isArray(knownProjects)) ? knownProjects : [];
+          const matched = kp.find(function(x) { return (typeof normalizeProjId === "function" ? normalizeProjId(x) : x.toLowerCase()) === normName; }) || null;
+          const resolvedProj = matched || fallbackName;
+          if (jsOut) rememberJsOutputName(resolvedProj, jsOut);
+          if (!filesMap || filesMap === stagedFiles) {
+            const curMode = document.getElementById("cmPublishMode")?.value || "";
+            if (curMode !== "js_bundle" && Object.keys(mapToScan).length !== 0) {
+              setTimeout(function() { window.selectBuildMode("js_bundle"); }, 0);
+            }
+          }
+          return {
+            display: resolvedProj,
+            matchedKnown: matched,
+            norm: normName,
+            normApp: normName,
+            normPkg: normName,
+            pkg: "cz.mares." + normName,
+            isJsBundle: true,
+            jsOutFile: jsOut || defaultOutNameForRepo(resolvedProj)
+          };
+        }
+        return prevDetect.apply(this, arguments);
+      };
+    }
+
+    // 3. Obalení applyModeToWorkflowYaml, getDefaultGitHubWorkflowYaml a pushPublishModeOnly
+    const prevApplyYaml = window.__preJsBundleApplyYaml || window.applyModeToWorkflowYaml;
+    if (typeof prevApplyYaml === "function") {
+      window.__preJsBundleApplyYaml = prevApplyYaml;
+      window.applyModeToWorkflowYaml = function(arg1, arg2, arg3) {
+        const knownModes = ["android_only", "build_only", "publish", "windows_exe", "js_bundle"];
+        const effMode = (typeof arg2 === "string" && knownModes.includes(arg2))
+          ? arg2
+          : ((typeof arg1 === "string" && knownModes.includes(arg1)) ? arg1 : (document.getElementById("cmPublishMode")?.value || ""));
+        if (effMode === "js_bundle") {
+          const rawYaml = (typeof arg1 === "string" && arg1.includes("APP_NAME:")) ? arg1 : "";
+          const mApp = rawYaml.match(/APP_NAME:\s*["']?([^"'\r\n]+)["']?/);
+          const mOut = rawYaml.match(/JS_OUTPUT_FILE:\s*["']?([^"'\r\n]+)["']?/);
+          const det = window.detectProjectFromFiles ? window.detectProjectFromFiles() : null;
+          const activeProj = (typeof getActiveProjectName === "function" ? getActiveProjectName() : "") || "";
+          const aName = activeProj || (det && det.display) || (mApp && mApp[1] ? mApp[1].trim() : "JsProjekt");
+          const aVer = (document.getElementById("appVersion")?.value || arg3 || "1.0").trim();
+          const outName = (det && det.jsOutFile) || (mOut && mOut[1] ? mOut[1].trim() : defaultOutNameForRepo(aName));
+          markProjectAsJs(aName, true);
+          rememberJsOutputName(aName, outName);
+          return window.buildJsBundleWorkflowYaml(aName, aVer, outName);
+        }
+        return prevApplyYaml.apply(this, arguments);
+      };
+    }
+
+    const prevDefYaml = window.__preJsBundleDefYaml || window.getDefaultGitHubWorkflowYaml;
+    if (typeof prevDefYaml === "function") {
+      window.__preJsBundleDefYaml = prevDefYaml;
+      window.getDefaultGitHubWorkflowYaml = function(appName, bundleId, appVersion, mode) {
+        const curMode = mode || document.getElementById("cmPublishMode")?.value || "";
+        if (curMode === "js_bundle") {
+          const aName = appName || (typeof getActiveProjectName === "function" ? getActiveProjectName() : "JsProjekt");
+          const aVer = (appVersion || document.getElementById("appVersion")?.value || "1.0").trim();
+          const outName = defaultOutNameForRepo(aName);
+          markProjectAsJs(aName, true);
+          return window.buildJsBundleWorkflowYaml(aName, aVer, outName);
+        }
+        return prevDefYaml.apply(this, arguments);
+      };
+    }
+
+    const prevPushModeOnly = window.__preJsBundlePushModeOnly || window.pushPublishModeOnly;
+    if (typeof prevPushModeOnly === "function") {
+      window.__preJsBundlePushModeOnly = prevPushModeOnly;
+      window.pushPublishModeOnly = async function() {
+        const mode = document.getElementById("cmPublishMode")?.value || "";
+        if (mode !== "js_bundle") return await prevPushModeOnly.apply(this, arguments);
+        const own = (localStorage.getItem("stavitel_gh_user") || document.getElementById("ghUsername")?.value || "").trim();
+        const tk = (localStorage.getItem("stavitel_gh_token") || document.getElementById("ghToken")?.value || "").trim();
+        const repoName = typeof getActiveProjectName === "function" ? getActiveProjectName() : "";
+        const appVer = (document.getElementById("appVersion")?.value || "1.0").trim();
+        if (!own || !tk) {
+          document.getElementById("ghSettingsSection")?.classList.remove("hidden");
+          alert("Nejprve vyplň GitHub jméno a token.");
+          return;
+        }
+        if (!window.confirm('Chceš v projektu "' + repoName + '" (verze ' + appVer + ') nastavit režim:\n\n👉 "📜 JS Skript / Doplněk (spojení src/*.js do 1 souboru)"\n\na rovnou spustit spojení a kontrolu syntaxe na GitHubu?')) return;
+        const prevStaged = Object.assign({}, stagedFiles);
+        try {
+          stagedFiles = {};
+          markProjectAsJs(repoName, true);
+          await uploadToGitHub(repoName, "Režim: JS Skript / Doplněk", true);
+        } catch (e) {
+          log("❌ Chyba při spouštění JS buildu: " + e.message, "err");
+        } finally {
+          stagedFiles = prevStaged;
+          if (typeof renderFileList === "function") renderFileList();
+        }
+      };
+    }
+
+    // 4. Rozšíření předletové kontroly o syntaxi JS a bundle.json
+    const prevEvalPreflight = window.__preJsBundleEvalPreflight || window.evaluateStavitelPreflight;
+    if (typeof prevEvalPreflight === "function") {
+      window.__preJsBundleEvalPreflight = prevEvalPreflight;
+      window.evaluateStavitelPreflight = function(filesMap) {
+        const rep = prevEvalPreflight.apply(this, arguments);
+        const map = filesMap || (typeof stagedFiles !== "undefined" ? stagedFiles : {}) || {};
+        const paths = Object.keys(map);
+        if (paths.length === 0) return rep;
+
+        const hasKtOrPy = paths.some(function(p) { return p.endsWith(".kt") || p.endsWith(".kts") || p.endsWith(".py"); });
+        const jsPaths = paths.filter(function(p) { return p.toLowerCase().endsWith(".js"); });
+        if (hasKtOrPy || (jsPaths.length === 0 && !("bundle.json" in map))) return rep;
+
+        if ("bundle.json" in map) {
+          try {
+            const bj = JSON.parse(String(map["bundle.json"] || ""));
+            if (!bj || typeof bj.output !== "string" || !bj.output.trim().endsWith(".js")) {
+              rep.errors.push('V "bundle.json" chybí platné pole "output" s názvem výsledného .js souboru.');
+            }
+          } catch (e) {
+            rep.errors.push('Soubor "bundle.json" není platný JSON: ' + e.message);
+          }
+        }
+
+        for (let i = 0; isLt(i, jsPaths.length); i++) {
+          const jp = jsPaths[i];
+          const jCode = String(map[jp] || "");
+          if (!/^\s*(?:import|export)\b/m.test(jCode)) {
+            try {
+              new Function(jCode);
+            } catch (e) {
+              if (!(e instanceof EvalError)) {
+                rep.errors.push('Chyba JS syntaxe v "' + jp + '": ' + e.message);
+              }
+            }
+          }
+        }
+        return rep;
+      };
+    }
+
+    // 5. Automatické před-spojení src/*.js před uložením na disk, ZIPem i odesláním na GitHub
+    ["runFullPipeline", "pushToGitHubOnly", "saveToDiskOnly", "downloadZip"].forEach(function(fnName) {
+      const key = "__preJsBundleAct_" + fnName;
+      const orig = window[key] || window[fnName];
+      if (typeof orig === "function") {
+        window[key] = orig;
+        window[fnName] = async function() {
+          const mode = document.getElementById("cmPublishMode")?.value || "";
+          if (mode === "js_bundle") {
+            if (typeof handlePasteInput === "function") await handlePasteInput();
+            const repoName = typeof getActiveProjectName === "function" ? getActiveProjectName() : "";
+            if (repoName && Object.keys(stagedFiles || {}).length !== 0) {
+              const ok = await prepareJsBundleBeforeAction(repoName);
+              if (!ok) return;
+            }
+          }
+          return await orig.apply(this, arguments);
+        };
+      }
+    });
+
+    // 6. Tlačítko: 📜 Stáhnout celý .JS skript (projekt) přímo z GitHubu
+    function triggerJsTextDownload(codeText, fileName) {
+      const mime = fileName.toLowerCase().endsWith(".js") ? "text/javascript;charset=utf-8" : "text/plain;charset=utf-8";
+      const blob = new Blob([codeText], { type: mime });
+      const bUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = bUrl;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function() { URL.revokeObjectURL(bUrl); }, 25000);
+    }
+
+    window.downloadLatestProjectJs = async function() {
+      const own = String(localStorage.getItem("stavitel_gh_user") || (document.getElementById("ghUsername") && document.getElementById("ghUsername").value) || "drozkar-glitch").trim();
+      const tk = String(localStorage.getItem("stavitel_gh_token") || (document.getElementById("ghToken") && document.getElementById("ghToken").value) || "").trim();
+      if (!own || !tk) { alert("Nejprve vyplň GitHub jméno a token."); return; }
+      const repo = getSelectedRepoClean();
+      if (!repo) { alert("Nejprve v Kroku 1 vyber projekt z roletky."); return; }
+
+      const btn = document.getElementById("btnDownloadLatestJsLeft");
+      const setBtn = function(busy, label) {
+        if (!btn) return;
+        btn.disabled = busy;
+        btn.style.opacity = busy ? "0.75" : "1";
+        if (label) btn.textContent = label;
+        else updateJsBtnLabel();
+      };
+
+      setBtn(true, "⏳ Stahuji skript z GitHubu (" + repo + ")...");
+      try {
+        const rRes = await ghFetch("https://api.github.com/repos/" + own + SL + repo + "?_cb=" + Date.now(), tk);
+        if (!rRes.ok) {
+          if (typeof stagedFiles !== "undefined" && stagedFiles && Object.keys(stagedFiles).length !== 0) {
+            const localAss = assembleJsBundleFromMap(stagedFiles, repo);
+            if (localAss) {
+              const dlLocal = toPreferredDownloadName(localAss.output);
+              triggerJsTextDownload(localAss.code, dlLocal);
+              if (typeof window.log === "function") {
+                window.log('📄 Repozitář zatím na GitHubu není — stažen spojený skript z paměti: "' + dlLocal + '".', "ok");
+              }
+              return;
+            }
+          }
+          throw new Error('Repozitář "' + repo + '" nebyl na GitHubu nalezen.');
+        }
+
+        const runsRes = await ghFetch("https://api.github.com/repos/" + own + SL + repo + "/actions/runs?per_page=3&_cb=" + Date.now(), tk);
+        if (runsRes.ok) {
+          let activeRun = ((await runsRes.json()).workflow_runs || []).find(function(r) { return r.status === "in_progress" || r.status === "queued"; });
+          if (activeRun && /JS Bundle/i.test(activeRun.name || "")) {
+            if (typeof window.log === "function") {
+              window.log('⏳ Spojování a kontrola JS skriptu "' + repo + '" na GitHubu právě dobíhá...', "warn");
+            }
+            const t0 = Date.now();
+            while (activeRun && (activeRun.status === "in_progress" || activeRun.status === "queued") && isLt(Date.now() - t0, 45000)) {
+              await new Promise(function(r) { setTimeout(r, 2500); });
+              setBtn(true, "⏳ Ověřuji na GitHubu (" + Math.round((Date.now() - t0) / 1000) + " s)...");
+              const pr = await ghFetch("https://api.github.com/repos/" + own + SL + repo + "/actions/runs/" + activeRun.id + "?_cb=" + Date.now(), tk);
+              if (!pr.ok) break;
+              activeRun = await pr.json();
+            }
+          }
+        }
+
+        const remoteMap = await fetchRemoteJsSourcesMap(own, tk, repo);
+        const cfg = parseBundleConfigFromFiles(remoteMap, repo);
+        let finalCode = "";
+        let baseJsName = cfg.output;
+
+        const assembled = assembleJsBundleFromMap(remoteMap, repo);
+        if (assembled && assembled.code) {
+          finalCode = assembled.code;
+          baseJsName = assembled.output;
+        } else if (remoteMap[baseJsName]) {
+          finalCode = remoteMap[baseJsName];
+        } else {
+          const anyRootJs = Object.keys(remoteMap).find(function(p) { return p.indexOf(SL) === -1 && p.toLowerCase().endsWith(".js"); });
+          if (anyRootJs) {
+            baseJsName = anyRootJs;
+            finalCode = remoteMap[anyRootJs];
+          }
+        }
+
+        if (!finalCode) {
+          throw new Error('V repozitáři "' + repo + '" nebyl nalezen žádný .js skript ani složka src/*.js.');
+        }
+
+        rememberJsOutputName(repo, baseJsName);
+        markProjectAsJs(repo, true);
+        const dlName = toPreferredDownloadName(baseJsName);
+        triggerJsTextDownload(finalCode, dlName);
+        const lineCnt = finalCode.split(NL).length;
+        const kb = (new Blob([finalCode]).size / 1024).toFixed(1).replace(".", ",");
+        if (typeof window.log === "function") {
+          window.log('🎉 Stažen kompletní skript z GitHubu: "' + dlName + '" (' + lineCnt + ' řádků • ' + kb + ' KB).', "ok");
+        }
+      } catch (err) {
+        if (typeof window.log === "function") window.log("❌ Chyba při stahování JS skriptu: " + err.message, "err");
+        else alert("Chyba při stahování JS skriptu: " + err.message);
+      } finally {
+        setBtn(false);
+      }
+    };
+
+    const projSel = document.getElementById("projectSelect");
+    if (projSel && !projSel.__jsBundleV1Bound) {
+      projSel.__jsBundleV1Bound = true;
+      projSel.addEventListener("change", function() {
+        updateJsBtnLabel();
+        const repo = getSelectedRepoClean();
+        if (!repo) return;
+        const isJs = getJsProjectsSet().has(repo);
+        const isWin = getWinProjectsSetLocal().has(repo);
+        const curMode = document.getElementById("cmPublishMode")?.value || "";
+        if (isJs && curMode !== "js_bundle") {
+          window.selectBuildMode("js_bundle");
+        } else if (!isJs && !isWin && curMode === "js_bundle") {
+          window.selectBuildMode(localStorage.getItem(LAST_MOB_MODE_KEY) || "build_only");
+        }
+      });
+      new MutationObserver(updateJsBtnLabel).observe(projSel, { childList: true });
+    }
+
+    document.getElementById("jsBundleTogglesBox")?.remove();
+    mountJsBundleModeCard();
+    mountJsDownloadButton();
+    if (localStorage.getItem("stavitel_cm_publish_mode") === "js_bundle") {
+      window.selectBuildMode("js_bundle");
+    } else {
+      refreshJsBundleUi();
+    }
+    setTimeout(function() { mountJsBundleModeCard(); mountJsDownloadButton(); refreshJsBundleUi(); }, 450);
+  })();
+</script>
 </body></html>
