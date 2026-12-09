@@ -4852,7 +4852,7 @@ jobs:
 
   setTimeout(() => window.syncSelectedProjectVersionFromGitHub(true), 150);
 })();
-</script><script id="gradleNetworkFixScript">/* === STAVITEL_GRADLE_RESILIENCE_V1 === */
+</script><script id="gradleNetworkFixScript">/* === STAVITEL_GRADLE_RESILIENCE_V2 === */
 (function installGradleNetworkResilienceV1() {
   function patchYamlWithGradleResilience(yaml) {
     if (typeof yaml !== "string" || !yaml) return yaml;
@@ -4870,7 +4870,7 @@ jobs:
 
     // 2. Zapnutí mezipaměti Gradle v actions/setup-java@v5 (pro Android i iOS)
     out = out.replace(
-      /^([ \t\u00A0]*)(java-version:\s*['"]17['"])(?!\r?\n[ \t\u00A0]*cache:)/gm,
+      /^([ \t\u00A0]*)(java-version:\s*['"](?:17|21)['"])(?!\r?\n[ \t\u00A0]*cache:)/gm,
       function(match, indent, verLine) {
         return indent + verLine + "\n" + indent + "cache: 'gradle'";
       }
@@ -4878,11 +4878,11 @@ jobs:
 
     // 3. Automatické zopakování Android Gradle buildu (až 3 pokusy při Read timed out)
     out = out.replace(
-      /^([ \t\u00A0]*)\.\/gradlew :composeApp:bundleRelease :composeApp:assembleRelease[ \t]*$/gm,
-      function(match, indent) {
+      /^([ \t\u00A0]*)\.\/gradlew :(composeApp|androidApp):bundleRelease :\2:assembleRelease[ \t]*$/gm,
+      function(match, indent, modName) {
         return [
           indent + 'for gw_try in 1 2 3; do',
-          indent + '  ./gradlew :composeApp:bundleRelease :composeApp:assembleRelease --no-daemon && break',
+          indent + '  ./gradlew :' + modName + ':bundleRelease :' + modName + ':assembleRelease --no-daemon && break',
           indent + '  if [ "$gw_try" -eq 3 ]; then exit 1; fi',
           indent + '  echo "⚠️ Vypadek site (dl.google.com), opakuji Android build ($gw_try/3) za 15 s..."',
           indent + '  sleep 15',
@@ -8029,6 +8029,13 @@ jobs:
         if (dupMainAct && paths.some(function(x) { return x.indexOf("androidApp/src/main/") === 0 && x.slice(-16) === "/MainActivity.kt"; })) {
           errors.push('Duplicitní MainActivity.kt: je v androidApp/src/main/ i ve starém "' + dupMainAct + '".');
         }
+        /* PREFLIGHT_IOSX64_MIRROR_V1 */
+        if (map["composeApp/build.gradle.kts"] && /\biosX64\s*\(/.test(String(map["composeApp/build.gradle.kts"]))) {
+          errors.push("Nepodporovaný cíl iosX64(): V composeApp/build.gradle.kts je iosX64(), pro který Compose 1.13.0+ už nevydává artefakty (iOS build spadne). Ponech jen iosArm64() a iosSimulatorArm64().");
+        }
+        if (map["settings.gradle.kts"] && String(map["settings.gradle.kts"]).indexOf("storage-download.googleapis.com/maven2") === -1) {
+          warnings.push("V settings.gradle.kts chybí záložní GCS zrcadlo Maven Central (doporučeno proti výpadkům repozitářů na GitHub Actions).");
+        }
       }
 
       if (map["build.gradle.kts"] && map["composeApp/build.gradle.kts"]) {
@@ -9743,10 +9750,11 @@ jobs:
         ].join(NL) + NL;
       }
 
+      /* KMP_NO_IOSX64_V2 */
+      kInner = kInner.replace(/^[ \t]*iosX64\s*\(\s*\)\s*,[ \t]*\r?\n/gm, "").replace(/\biosX64\s*\(\s*\)\s*,\s*/g, "").replace(/,\s*iosX64\s*\(\s*\)/g, "").replace(/^[ \t]*iosX64\s*\(\s*\)[ \t]*\r?\n/gm, "");
       if (!/\biosArm64\b/.test(kInner)) {
         kInner = [
           "    listOf(",
-          "        iosX64(),",
           "        iosArm64(),",
           "        iosSimulatorArm64()",
           "    ).forEach { iosTarget -" + GT,
@@ -10416,37 +10424,108 @@ jobs:
                 addModalLog("  🧹 Odebírám nepoužité androidx.credentials (čistý manifest bez USE_BIOMETRIC).");
               }
 
-              let newSettings = oldSettings.trim();
-              if (!newSettings) {
-                newSettings = [
-                  'rootProject.name = "' + item.repo + '"',
-                  'enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")',
-                  "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }",
-                  "dependencyResolutionManagement { repositories { google(); mavenCentral() } }",
-                  'include(":composeApp")'
-                ].join(NL);
+              /* KMP_RESILIENT_SETTINGS_V2 */
+              const mRootSetting = oldSettings.match(/rootProject\.name\s*=\s*["']([^"']+)["']/);
+              const rootSettingVal = (mRootSetting && mRootSetting[1] ? mRootSetting[1].trim() : "") || item.repo;
+              const keepTypesafeAcc = !oldSettings.trim() || /TYPESAFE_PROJECT_ACCESSORS/.test(oldSettings);
+              const extraMavenUrls = [];
+              const mvScanRe = /maven\s*\(\s*(?:url\s*=\s*)?(?:uri\s*\(\s*)?["'](https?:\/\/[^"']+)["']/g;
+              let mvScanM;
+              while ((mvScanM = mvScanRe.exec(oldSettings)) !== null) {
+                const mu = mvScanM[1].trim();
+                if (mu.indexOf("storage-download.googleapis.com/maven2") === -1 &&
+                    mu.indexOf("maven.pkg.jetbrains.space/public/p/compose/dev") === -1 &&
+                    mu.indexOf("repo.maven.apache.org") === -1 &&
+                    mu.indexOf("dl.google.com") === -1 &&
+                    mu.indexOf("plugins.gradle.org") === -1 &&
+                    extraMavenUrls.indexOf(mu) === -1) {
+                  extraMavenUrls.push(mu);
+                }
               }
-              if (!/include\s*\([^)]*:androidApp/.test(newSettings)) {
-                newSettings = newSettings + NL + 'include(":androidApp")';
+              const incModulesList = [":composeApp", ":androidApp"];
+              const incScanRe = /include\s*\(([^)]+)\)/g;
+              let incScanM;
+              while ((incScanM = incScanRe.exec(oldSettings)) !== null) {
+                const modArgRe = /["'](:[A-Za-z0-9_:-]+)["']/g;
+                let modArgM;
+                while ((modArgM = modArgRe.exec(incScanM[1])) !== null) {
+                  if (incModulesList.indexOf(modArgM[1]) === -1) incModulesList.push(modArgM[1]);
+                }
               }
-              newSettings = newSettings + NL;
+              const settingsPluginsBlk = oldSettings.match(/^[ \t]*plugins[ \t]*\{[^}]*\}/m);
+              const bs2 = String.fromCharCode(92, 92);
+              const stLines = [
+                "pluginManagement {",
+                "    repositories {",
+                "        google {",
+                "            content {",
+                '                includeGroupByRegex("com' + bs2 + '.android.*")',
+                '                includeGroupByRegex("com' + bs2 + '.google.*")',
+                '                includeGroupByRegex("androidx.*")',
+                "            }",
+                "        }",
+                "        gradlePluginPortal()",
+                '        maven("https://maven-central.storage-download.googleapis.com/maven2/")',
+                "        mavenCentral()",
+                '        maven("https://maven.pkg.jetbrains.space/public/p/compose/dev") {',
+                "            content {",
+                '                includeGroupAndSubgroups("org.jetbrains.compose")',
+                '                includeGroupAndSubgroups("org.jetbrains.androidx")',
+                '                includeGroup("org.jetbrains.skiko")',
+                "            }",
+                "        }",
+                "    }",
+                "}"
+              ];
+              if (settingsPluginsBlk && settingsPluginsBlk[0]) {
+                stLines.push("");
+                stLines.push(settingsPluginsBlk[0].trim());
+              }
+              stLines.push("");
+              stLines.push("dependencyResolutionManagement {");
+              stLines.push("    repositories {");
+              stLines.push("        google()");
+              stLines.push('        maven("https://maven-central.storage-download.googleapis.com/maven2/")');
+              stLines.push("        mavenCentral()");
+              stLines.push('        maven("https://maven.pkg.jetbrains.space/public/p/compose/dev") {');
+              stLines.push("            content {");
+              stLines.push('                includeGroupAndSubgroups("org.jetbrains.compose")');
+              stLines.push('                includeGroupAndSubgroups("org.jetbrains.androidx")');
+              stLines.push('                includeGroup("org.jetbrains.skiko")');
+              stLines.push("            }");
+              stLines.push("        }");
+              extraMavenUrls.forEach(function(eu) { stLines.push('        maven("' + eu + '")'); });
+              stLines.push("    }");
+              stLines.push("}");
+              stLines.push("");
+              if (keepTypesafeAcc) {
+                stLines.push('enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")');
+              }
+              stLines.push('rootProject.name = "' + rootSettingVal + '"');
+              incModulesList.forEach(function(im) { stLines.push('include("' + im + '")'); });
+              let newSettings = stLines.join(NL) + NL;
 
               const newRoot = buildRootGradleV2(oldRoot, hasSer);
               const newComp = transformComposeKtsToV2(oldComp, item.appNamespace, item.minSdkVal, hasSer, usesCredentialsInCode);
               const newAndApp = buildAndroidAppGradleV2(item.appNamespace, item.appId, item.minSdkVal, useR8Final, hasGs);
               const newProguard = buildSafeKmpProguardRules(oldProguard);
+              /* KMP_RESILIENT_PROPS_V2 */
               const newGradleProps = [
                 "org.gradle.jvmargs=-Xmx4096M -Dfile.encoding=UTF-8",
                 "kotlin.code.style=official",
                 "android.useAndroidX=true",
                 "android.nonTransitiveRClass=true",
+                "systemProp.org.gradle.internal.http.connectionTimeout=60000",
+                "systemProp.org.gradle.internal.http.socketTimeout=60000",
+                "systemProp.org.gradle.internal.repository.max.tentatives=5",
+                "systemProp.org.gradle.internal.repository.initial.backoff=1000",
                 ""
               ].join(NL);
               const newWrapperProps = [
                 "distributionBase=GRADLE_USER_HOME",
                 "distributionPath=wrapper/dists",
                 "distributionUrl=https\\://services.gradle.org/distributions/gradle-9.9.3-bin.zip",
-                "networkTimeout=10000",
+                "networkTimeout=60000",
                 "validateDistributionUrl=true",
                 "zipStoreBase=GRADLE_USER_HOME",
                 "zipStorePath=wrapper/dists",
