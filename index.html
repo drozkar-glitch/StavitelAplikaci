@@ -13544,5 +13544,689 @@ jobs:
 
     setTimeout(syncNewProjectSubdomain, 30);
   })();
+
+  /* STAVITEL_WEB_PAGES_AUTO_HTTPS_V4 */
+  (function installWebPagesAutoHttpsV4() {
+    if (window.__webPagesAutoHttpsV4Installed) return;
+    window.__webPagesAutoHttpsV4Installed = true;
+
+    const PENDING_HTTPS_KEY = 'stavitel_pending_https_v4';
+    const activeHttpsTimers = {};
+    const rawFetchFn = window.__stavitelOrigNativeFetch || window.fetch.bind(window);
+
+    function numLt(a, b) {
+      return a !== b && Math.min(a, b) === a;
+    }
+
+    function numGte(a, b) {
+      return a === b || Math.max(a, b) === a;
+    }
+
+    function normKey(s) {
+      return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+    }
+
+    function isSysRepoName(s) {
+      return /^(stavitelaplikaci|ios-keys)$/i.test(String(s || '').trim());
+    }
+
+    function logMsg(msg, kind) {
+      if (typeof window.log === 'function') window.log(msg, kind || '');
+      else console.log('[AutoHTTPS] ' + msg);
+    }
+
+    function cleanDomainInput(raw) {
+      let d = String(raw || '').trim().toLowerCase();
+      d = d.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '').replace(/\.$/, '');
+      return d;
+    }
+
+    function toPunycodeDomain(raw) {
+      const clean = cleanDomainInput(raw);
+      if (!clean) return '';
+      try {
+        return new URL('https://' + clean).hostname.toLowerCase().replace(/\.$/, '');
+      } catch (_) {
+        return clean;
+      }
+    }
+
+    function formatDisplayDomain(rawOrPuny) {
+      const clean = cleanDomainInput(rawOrPuny);
+      if (!clean) return '';
+      if (clean === 'xn--mare-j6a.eu') return 'mareš.eu';
+      if (clean.slice(-16) === '.xn--mare-j6a.eu') {
+        return clean.slice(0, clean.length - 16) + '.mareš.eu';
+      }
+      return clean;
+    }
+
+    function readCreds() {
+      const uEl = document.getElementById('ghUsername');
+      const tEl = document.getElementById('ghToken');
+      const owner = String(
+        localStorage.getItem('stavitel_gh_user') ||
+        (uEl ? uEl.value : '') ||
+        'drozkar-glitch'
+      ).trim();
+      const token = String(
+        localStorage.getItem('stavitel_gh_token') ||
+        (tEl ? tEl.value : '') ||
+        ''
+      ).trim();
+      return { owner: owner, token: token };
+    }
+
+    function resolveActiveWebRepo() {
+      const sel = document.getElementById('projectSelect');
+      const repoInp = document.getElementById('repoName');
+      if (sel && sel.value === '__NEW__') {
+        return String(repoInp ? repoInp.value : '').trim();
+      }
+      if (sel && sel.value && sel.value !== '__NEW__') {
+        return String(sel.value).trim();
+      }
+      if (typeof window.getActiveProjectName === 'function') {
+        const act = String(window.getActiveProjectName() || '').trim();
+        if (act && act !== '__NEW__') return act;
+      }
+      return String(repoInp ? repoInp.value : '').trim();
+    }
+
+    function findWebCardUi() {
+      const btns = Array.from(document.querySelectorAll('button'));
+      let plusBtn = null;
+      let verifyBtn = document.getElementById('btnWebVerifyDnsHttps');
+      btns.forEach(function(b) {
+        const t = String(b.textContent || '').trim();
+        if (!plusBtn && (t.indexOf('+ .mareš.eu') !== -1 || t.indexOf('+.mareš.eu') !== -1)) {
+          plusBtn = b;
+        }
+        if (!verifyBtn && t.indexOf('Ověřit DNS, uložit doménu') !== -1) {
+          verifyBtn = b;
+        }
+      });
+      let domInp = document.getElementById('webCustomDomainInput') || document.getElementById('webDomainInput');
+      if (!domInp && plusBtn && plusBtn.parentElement) {
+        domInp = plusBtn.parentElement.querySelector('input');
+      }
+      let cardRoot = null;
+      if (verifyBtn && verifyBtn.parentElement && verifyBtn.parentElement.parentElement) {
+        cardRoot = verifyBtn.parentElement.parentElement;
+      } else if (plusBtn && plusBtn.parentElement && plusBtn.parentElement.parentElement) {
+        cardRoot = plusBtn.parentElement.parentElement;
+      }
+      return { plusBtn: plusBtn, verifyBtn: verifyBtn, domInp: domInp, cardRoot: cardRoot };
+    }
+
+    function isWebCardCurrentlyActive() {
+      if (typeof window.isWebPagesModeActive === 'function') {
+        try { if (window.isWebPagesModeActive()) return true; } catch (_) {}
+      }
+      const ui = findWebCardUi();
+      if (ui.cardRoot) {
+        const txt = String(ui.cardRoot.textContent || '');
+        if (txt.indexOf('Aktivní') !== -1) return true;
+      }
+      const allBtns = Array.from(document.querySelectorAll('button'));
+      for (let i = 0; numLt(i, allBtns.length); i++) {
+        const bt = String(allBtns[i].textContent || '');
+        if (bt.indexOf('publikovat web na GitHub Pages') !== -1 && allBtns[i].offsetParent) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function getOrCreateHttpsStatusBar() {
+      let bar = document.getElementById('webAutoHttpsStatusBar');
+      if (bar) return bar;
+      const ui = findWebCardUi();
+      const anchorParent = (ui.verifyBtn && ui.verifyBtn.parentElement && ui.verifyBtn.parentElement.parentElement)
+        ? ui.verifyBtn.parentElement.parentElement
+        : ui.cardRoot;
+      if (!anchorParent) return null;
+      bar = document.createElement('div');
+      bar.id = 'webAutoHttpsStatusBar';
+      bar.style.cssText = 'display:none;margin-top:10px;padding:9px 12px;border-radius:9px;font-size:12.5px;font-weight:600;line-height:1.45;transition:all 0.2s ease;';
+      anchorParent.appendChild(bar);
+      return bar;
+    }
+
+    function renderHttpsStatusBar(repo, tone, text) {
+      const curProj = resolveActiveWebRepo();
+      if (curProj && repo && normKey(curProj) !== normKey(repo)) return;
+      const bar = getOrCreateHttpsStatusBar();
+      if (!bar) return;
+      if (!text) {
+        bar.style.display = 'none';
+        bar.textContent = '';
+        return;
+      }
+      bar.style.display = 'block';
+      bar.textContent = text;
+      if (tone === 'ok') {
+        bar.style.background = 'rgba(16, 185, 129, 0.14)';
+        bar.style.border = '1px solid rgba(16, 185, 129, 0.45)';
+        bar.style.color = '#6ee7b7';
+      } else if (tone === 'wait') {
+        bar.style.background = 'rgba(245, 158, 11, 0.14)';
+        bar.style.border = '1px solid rgba(245, 158, 11, 0.45)';
+        bar.style.color = '#fde68a';
+      } else {
+        bar.style.background = 'rgba(239, 68, 68, 0.14)';
+        bar.style.border = '1px solid rgba(239, 68, 68, 0.45)';
+        bar.style.color = '#fca5a5';
+      }
+    }
+
+    function loadPendingMap() {
+      try {
+        const raw = localStorage.getItem(PENDING_HTTPS_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return (parsed && typeof parsed === 'object') ? parsed : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    function savePendingRepo(repo, punyDom) {
+      if (!repo || !punyDom || isSysRepoName(repo)) return;
+      const map = loadPendingMap();
+      map[repo] = { puny: punyDom, ts: Date.now() };
+      try { localStorage.setItem(PENDING_HTTPS_KEY, JSON.stringify(map)); } catch (_) {}
+    }
+
+    function removePendingRepo(repo) {
+      if (!repo) return;
+      const map = loadPendingMap();
+      let changed = false;
+      Object.keys(map).forEach(function(k) {
+        if (normKey(k) === normKey(repo)) {
+          delete map[k];
+          changed = true;
+        }
+      });
+      if (changed) {
+        try { localStorage.setItem(PENDING_HTTPS_KEY, JSON.stringify(map)); } catch (_) {}
+      }
+    }
+
+    async function ghRest(owner, token, path, method, bodyObj) {
+      const opts = {
+        method: method || 'GET',
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'Authorization': 'Bearer ' + token
+        },
+        cache: 'no-store'
+      };
+      if (bodyObj !== undefined && bodyObj !== null) {
+        opts.headers['Content-Type'] = 'application/json';
+        opts.body = JSON.stringify(bodyObj);
+      }
+      const res = await rawFetchFn('https://api.github.com' + path, opts);
+      const txt = await res.text();
+      let data = null;
+      try { data = txt ? JSON.parse(txt) : {}; } catch (_) { data = { raw: txt }; }
+      return { ok: res.ok, status: res.status, data: data };
+    }
+
+    async function queryDohSingle(providerUrl, qName, qType) {
+      try {
+        const url = providerUrl + '?name=' + encodeURIComponent(qName) + '&type=' + encodeURIComponent(qType);
+        const res = await rawFetchFn(url, {
+          headers: { 'Accept': 'application/dns-json' },
+          cache: 'no-store'
+        });
+        if (!res.ok) return null;
+        const json = await res.json();
+        if (json && json.Status === 0 && Array.isArray(json.Answer) && json.Answer.length !== 0) {
+          return json.Answer;
+        }
+        return null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    async function verifyDnsDualDoh(punyDom, owner) {
+      const ghIps = {
+        '185.199.108.153': true,
+        '185.199.109.153': true,
+        '185.199.110.153': true,
+        '185.199.111.153': true
+      };
+      const expectedHost = String(owner || 'drozkar-glitch').toLowerCase() + '.github.io';
+      const providers = [
+        { name: 'Cloudflare 1.1.1.1', url: 'https://cloudflare-dns.com/dns-query' },
+        { name: 'Google 8.8.8.8', url: 'https://dns.google/resolve' }
+      ];
+
+      for (let i = 0; numLt(i, providers.length); i++) {
+        const p = providers[i];
+        const ansA = await queryDohSingle(p.url, punyDom, 'A');
+        const ansCname = await queryDohSingle(p.url, punyDom, 'CNAME');
+        const combined = [].concat(ansCname || [], ansA || []);
+        const foundCnames = [];
+        const foundIps = [];
+
+        combined.forEach(function(rec) {
+          if (!rec || !rec.data) return;
+          const val = String(rec.data).trim().toLowerCase().replace(/\.$/, '');
+          if (rec.type === 5 && foundCnames.indexOf(val) === -1) foundCnames.push(val);
+          if (rec.type === 1 && foundIps.indexOf(val) === -1) foundIps.push(val);
+        });
+
+        const cnameOk = foundCnames.some(function(c) {
+          return c === expectedHost || c.slice(-10) === '.github.io';
+        });
+        const ipOk = foundIps.some(function(ip) {
+          return Boolean(ghIps[ip]);
+        });
+
+        if (cnameOk || ipOk) {
+          const detail = cnameOk
+            ? ('CNAME → ' + foundCnames.join(', '))
+            : ('A → ' + foundIps.join(', '));
+          return { ok: true, resolver: p.name, detail: detail };
+        }
+      }
+      return { ok: false, resolver: '1.1.1.1 + 8.8.8.8', detail: 'DNS záznam pro GitHub Pages zatím nebyl nalezen' };
+    }
+
+    async function syncRepoCnameFile(owner, token, repo, branch, punyDom) {
+      const getRes = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/contents/CNAME?ref=' + encodeURIComponent(branch), 'GET');
+      let existingSha = null;
+      let existingText = '';
+      if (getRes.ok && getRes.data && getRes.data.sha) {
+        existingSha = getRes.data.sha;
+        try {
+          existingText = atob(String(getRes.data.content || '').replace(/\s+/g, '')).trim().toLowerCase();
+        } catch (_) {}
+      }
+      if (!punyDom) {
+        if (existingSha) {
+          await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/contents/CNAME', 'DELETE', {
+            message: 'Remove CNAME (switch to github.io) [skip ci]',
+            sha: existingSha,
+            branch: branch
+          });
+        }
+        return;
+      }
+      if (existingText === punyDom) return;
+      const payload = {
+        message: 'Update CNAME to ' + punyDom + ' [skip ci]',
+        content: btoa(punyDom + '\n'),
+        branch: branch
+      };
+      if (existingSha) payload.sha = existingSha;
+      await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/contents/CNAME', 'PUT', payload);
+    }
+
+    async function putPagesSafe(owner, token, repo, bodyWithSource) {
+      let res = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/pages', 'PUT', bodyWithSource);
+      if (!res.ok && res.status === 422 && bodyWithSource && bodyWithSource.source) {
+        const slim = { cname: bodyWithSource.cname };
+        if (Object.prototype.hasOwnProperty.call(bodyWithSource, 'https_enforced')) {
+          slim.https_enforced = bodyWithSource.https_enforced;
+        }
+        res = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/pages', 'PUT', slim);
+      }
+      return res;
+    }
+
+    async function tryConfigurePagesAndHttpsOnce(owner, token, repo, branch, punyDom) {
+      let pagesRes = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/pages', 'GET');
+      if (pagesRes.status === 404) {
+        const createRes = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/pages', 'POST', {
+          source: { branch: branch, path: '/' }
+        });
+        if (!createRes.ok && createRes.status !== 409) {
+          return {
+            error: 'Nepodařilo se zapnout GitHub Pages (HTTP ' + createRes.status + ': ' + ((createRes.data && createRes.data.message) || '') + ')'
+          };
+        }
+        pagesRes = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/pages', 'GET');
+      }
+      if (!pagesRes.ok) {
+        return { error: 'Nelze načíst stav GitHub Pages (HTTP ' + pagesRes.status + ')' };
+      }
+
+      let pages = pagesRes.data || {};
+      const srcObj = (pages.source && pages.source.branch)
+        ? { branch: pages.source.branch, path: pages.source.path || '/' }
+        : { branch: branch, path: '/' };
+
+      if (!punyDom) {
+        if (pages.cname) {
+          await putPagesSafe(owner, token, repo, { cname: null, source: srcObj });
+        }
+        return { httpsEnforced: true, noCustomDomain: true, certState: 'github_io' };
+      }
+
+      const curCname = String(pages.cname || '').trim().toLowerCase();
+      if (curCname !== punyDom) {
+        const setCnameRes = await putPagesSafe(owner, token, repo, {
+          cname: punyDom,
+          source: srcObj
+        });
+        if (!setCnameRes.ok) {
+          return {
+            error: 'GitHub Pages odmítl uložit doménu ' + punyDom + ' (HTTP ' + setCnameRes.status + ': ' + ((setCnameRes.data && setCnameRes.data.message) || '') + ')'
+          };
+        }
+        const refreshAfterCname = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/pages', 'GET');
+        if (refreshAfterCname.ok && refreshAfterCname.data) pages = refreshAfterCname.data;
+      }
+
+      if (pages.https_enforced === true) {
+        return { httpsEnforced: true, certState: 'approved', srcObj: srcObj };
+      }
+
+      const certState = String((pages.https_certificate && pages.https_certificate.state) || '');
+      const isMidIssuance =
+        certState === 'dns_changed' ||
+        certState === 'authorization_created' ||
+        certState === 'authorization_pending' ||
+        certState === 'authorized';
+
+      if (!isMidIssuance) {
+        const enfRes = await putPagesSafe(owner, token, repo, {
+          cname: punyDom,
+          https_enforced: true,
+          source: srcObj
+        });
+        if (enfRes.ok) {
+          const verifyEnf = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/pages', 'GET');
+          if (verifyEnf.ok && verifyEnf.data && verifyEnf.data.https_enforced === true) {
+            return { httpsEnforced: true, certState: 'approved', srcObj: srcObj };
+          }
+        }
+      }
+
+      return {
+        httpsEnforced: false,
+        certState: certState || 'waiting_for_cert',
+        srcObj: srcObj
+      };
+    }
+
+    function stopWatcherForRepo(repo) {
+      const key = normKey(repo);
+      if (activeHttpsTimers[key]) {
+        clearTimeout(activeHttpsTimers[key]);
+        delete activeHttpsTimers[key];
+      }
+    }
+
+    function startBackgroundSslWatcher(owner, token, repo, punyDom, initialSrcObj) {
+      stopWatcherForRepo(repo);
+      savePendingRepo(repo, punyDom);
+      const key = normKey(repo);
+      const disp = formatDisplayDomain(punyDom);
+      const maxAttempts = 30;
+      let attempt = 0;
+      let nudgedOnError = false;
+      let lastLoggedState = '';
+
+      function scheduleNext() {
+        activeHttpsTimers[key] = setTimeout(async function() {
+          attempt += 1;
+          try {
+            const pRes = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/pages', 'GET');
+            if (!pRes.ok || !pRes.data) {
+              if (!numGte(attempt, maxAttempts)) scheduleNext();
+              return;
+            }
+            const pages = pRes.data;
+            const liveCname = String(pages.cname || '').trim().toLowerCase();
+            if (liveCname && liveCname !== punyDom) {
+              stopWatcherForRepo(repo);
+              return;
+            }
+            if (pages.https_enforced === true) {
+              stopWatcherForRepo(repo);
+              removePendingRepo(repo);
+              renderHttpsStatusBar(repo, 'ok', '🔒 HTTPS je aktivní a vynucené: https://' + disp + ' (SSL certifikát schválen ✓)');
+              logMsg('🔒 HTTPS pro ' + disp + ' (' + repo + ') je plně aktivní a vynucené!', 'ok');
+              return;
+            }
+
+            const srcObj = (pages.source && pages.source.branch)
+              ? { branch: pages.source.branch, path: pages.source.path || '/' }
+              : initialSrcObj;
+            const st = String((pages.https_certificate && pages.https_certificate.state) || 'pending');
+
+            renderHttpsStatusBar(
+              repo,
+              'wait',
+              '⏳ Auto-HTTPS (' + disp + '): čekám na vystavení SSL certifikátu Let\'s Encrypt (stav: ' + st + ', kontrola ' + attempt + '/' + maxAttempts + ')...'
+            );
+
+            if (st !== lastLoggedState) {
+              lastLoggedState = st;
+              logMsg('⏳ Auto-HTTPS (' + disp + '): stav SSL certifikátu na GitHubu = ' + st + '...', 'warn');
+            }
+
+            if (st === 'approved' || (!pages.https_certificate && attempt % 3 === 0)) {
+              const enf = await putPagesSafe(owner, token, repo, {
+                cname: punyDom,
+                https_enforced: true,
+                source: srcObj
+              });
+              if (enf.ok) {
+                const check2 = await ghRest(owner, token, '/repos/' + owner + '/' + repo + '/pages', 'GET');
+                if (check2.ok && check2.data && check2.data.https_enforced === true) {
+                  stopWatcherForRepo(repo);
+                  removePendingRepo(repo);
+                  renderHttpsStatusBar(repo, 'ok', '🔒 HTTPS automaticky zapnuto: https://' + disp + ' (Enforce HTTPS ✓)');
+                  logMsg('🔒 SSL certifikát vystaven → Enforce HTTPS pro ' + disp + ' (' + repo + ') bylo automaticky zapnuto!', 'ok');
+                  return;
+                }
+              }
+            } else if ((st === 'bad_authz' || st === 'errored') && !nudgedOnError) {
+              nudgedOnError = true;
+              await putPagesSafe(owner, token, repo, { cname: punyDom, source: srcObj });
+            }
+          } catch (_) {}
+
+          if (!numGte(attempt, maxAttempts)) {
+            scheduleNext();
+          } else {
+            stopWatcherForRepo(repo);
+            renderHttpsStatusBar(
+              repo,
+              'wait',
+              '⏳ GitHub stále dokončuje SSL certifikát pro ' + disp + '. Stavitel HTTPS automaticky zapne při dalším otevření nebo kliknutí na Ověřit DNS & HTTPS.'
+            );
+          }
+        }, 12000);
+      }
+
+      scheduleNext();
+    }
+
+    window.stavitelEnsureWebHttps = async function(repoArg, rawDomArg, opts) {
+      const options = opts || {};
+      const creds = readCreds();
+      if (!creds.owner || !creds.token) return { ok: false, reason: 'missing_creds' };
+
+      const repo = String(repoArg || resolveActiveWebRepo() || '').trim();
+      if (!repo || isSysRepoName(repo)) return { ok: false, reason: 'invalid_repo' };
+
+      const ui = findWebCardUi();
+      const rawDom = (rawDomArg !== undefined && rawDomArg !== null)
+        ? String(rawDomArg)
+        : String(ui.domInp ? ui.domInp.value : '');
+      const punyDom = toPunycodeDomain(rawDom);
+      const dispDom = formatDisplayDomain(punyDom || rawDom);
+
+      const repoInfo = await ghRest(creds.owner, creds.token, '/repos/' + creds.owner + '/' + repo, 'GET');
+      if (repoInfo.status === 404) {
+        if (options.manualClick) {
+          renderHttpsStatusBar(repo, 'err', '⚠️ Repozitář ' + repo + ' zatím na GitHubu neexistuje → nejprve web publikuj tlačítkem dole.');
+          logMsg('⚠️ Repozitář ' + repo + ' zatím na GitHubu neexistuje. Nejprve odešli soubory webu.', 'warn');
+        }
+        return { ok: false, reason: 'repo_not_found' };
+      }
+      if (!repoInfo.ok) return { ok: false, reason: 'repo_error' };
+      const branch = (repoInfo.data && repoInfo.data.default_branch) || 'main';
+
+      if (punyDom && options.checkDns !== false) {
+        renderHttpsStatusBar(repo, 'wait', '🔍 Ověřuji DNS záznamy pro ' + dispDom + ' (' + punyDom + ') přes 1.1.1.1 a 8.8.8.8...');
+        const dnsRes = await verifyDnsDualDoh(punyDom, creds.owner);
+        if (dnsRes.ok) {
+          logMsg('✅ DNS ověřeno (' + dnsRes.resolver + '): ' + dispDom + ' → ' + dnsRes.detail, 'ok');
+        } else {
+          logMsg('⚠️ ' + dnsRes.detail + ' (' + punyDom + '). Zkouším přesto uložit doménu na GitHub Pages...', 'warn');
+        }
+      }
+
+      if (options.syncCnameFile) {
+        await syncRepoCnameFile(creds.owner, creds.token, repo, branch, punyDom);
+      }
+
+      const res = await tryConfigurePagesAndHttpsOnce(creds.owner, creds.token, repo, branch, punyDom);
+      if (res.error) {
+        renderHttpsStatusBar(repo, 'err', '❌ ' + res.error);
+        logMsg('❌ ' + res.error, 'err');
+        return { ok: false, reason: 'pages_error', error: res.error };
+      }
+
+      if (res.noCustomDomain) {
+        stopWatcherForRepo(repo);
+        removePendingRepo(repo);
+        renderHttpsStatusBar(repo, 'ok', '🔒 Web běží na výchozí HTTPS adrese https://' + creds.owner + '.github.io/' + repo + '/');
+        logMsg('🔒 Web ' + repo + ' běží na https://' + creds.owner + '.github.io/' + repo + '/', 'ok');
+        return { ok: true, httpsEnforced: true };
+      }
+
+      if (res.httpsEnforced) {
+        stopWatcherForRepo(repo);
+        removePendingRepo(repo);
+        renderHttpsStatusBar(repo, 'ok', '🔒 HTTPS je aktivní a vynucené: https://' + dispDom + ' (Enforce HTTPS ✓)');
+        logMsg('🔒 HTTPS pro ' + dispDom + ' (' + repo + ') je aktivní a vynucené (Enforce HTTPS ✓)!', 'ok');
+        return { ok: true, httpsEnforced: true };
+      }
+
+      renderHttpsStatusBar(
+        repo,
+        'wait',
+        '⏳ Doména ' + dispDom + ' uložena. Čekám na vystavení SSL certifikátu Let\'s Encrypt (' + res.certState + ') → HTTPS zapnu automaticky!'
+      );
+      logMsg('⏳ Doména ' + dispDom + ' uložena na GitHub Pages. Spouštím automatického hlídače SSL certifikátu (HTTPS se zapne samo)...', 'warn');
+
+      if (options.backgroundPoll !== false) {
+        startBackgroundSslWatcher(creds.owner, creds.token, repo, punyDom, res.srcObj || { branch: branch, path: '/' });
+      }
+      return { ok: true, httpsEnforced: false, watching: true, certState: res.certState };
+    };
+
+    async function inspectSelectedRepoHttpsSilently() {
+      if (!isWebCardCurrentlyActive()) return;
+      const creds = readCreds();
+      const repo = resolveActiveWebRepo();
+      if (!creds.owner || !creds.token || !repo || isSysRepoName(repo)) {
+        renderHttpsStatusBar(repo, 'ok', '');
+        return;
+      }
+      const pRes = await ghRest(creds.owner, creds.token, '/repos/' + creds.owner + '/' + repo + '/pages', 'GET');
+      if (!pRes.ok || !pRes.data || !pRes.data.cname) {
+        renderHttpsStatusBar(repo, 'ok', '');
+        return;
+      }
+      const puny = String(pRes.data.cname).trim().toLowerCase();
+      const disp = formatDisplayDomain(puny);
+      if (pRes.data.https_enforced === true) {
+        removePendingRepo(repo);
+        renderHttpsStatusBar(repo, 'ok', '🔒 HTTPS je aktivní a vynucené: https://' + disp + ' (Enforce HTTPS ✓)');
+      } else {
+        await window.stavitelEnsureWebHttps(repo, puny, {
+          checkDns: false,
+          syncCnameFile: false,
+          backgroundPoll: true,
+          manualClick: false
+        });
+      }
+    }
+
+    document.addEventListener('click', function(ev) {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+      if (!btn) return;
+      const txt = String(btn.textContent || '').trim();
+
+      if (btn.id === 'btnWebVerifyDnsHttps' || txt.indexOf('Ověřit DNS, uložit doménu') !== -1) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        const repo = resolveActiveWebRepo();
+        const ui = findWebCardUi();
+        if (!repo) {
+          alert('Nejprve vyber nebo pojmenuj webový projekt v Kroku 1.');
+          return;
+        }
+        const domVal = String(ui.domInp ? ui.domInp.value : '').trim();
+        window.stavitelEnsureWebHttps(repo, domVal, {
+          checkDns: true,
+          syncCnameFile: true,
+          backgroundPoll: true,
+          manualClick: true
+        });
+        return;
+      }
+
+      const isPublishClick =
+        txt.indexOf('publikovat web na GitHub Pages') !== -1 ||
+        (txt.indexOf('Jen na GitHub') !== -1 && isWebCardCurrentlyActive());
+
+      if (isPublishClick && isWebCardCurrentlyActive()) {
+        const repoSnap = resolveActiveWebRepo();
+        const ui = findWebCardUi();
+        const domSnap = String(ui.domInp ? ui.domInp.value : '').trim();
+        const punySnap = toPunycodeDomain(domSnap);
+        if (repoSnap && !isSysRepoName(repoSnap) && punySnap) {
+          savePendingRepo(repoSnap, punySnap);
+          let waitTicks = 0;
+          const waitTimer = setInterval(function() {
+            waitTicks += 1;
+            if (!btn.disabled || numGte(waitTicks, 18)) {
+              clearInterval(waitTimer);
+              setTimeout(function() {
+                window.stavitelEnsureWebHttps(repoSnap, punySnap, {
+                  checkDns: true,
+                  syncCnameFile: false,
+                  backgroundPoll: true,
+                  manualClick: false
+                });
+              }, 2200);
+            }
+          }, 1500);
+        }
+      }
+    }, true);
+
+    document.addEventListener('change', function(ev) {
+      if (ev.target && ev.target.id === 'projectSelect') {
+        setTimeout(inspectSelectedRepoHttpsSilently, 350);
+      }
+    }, true);
+
+    setTimeout(function() {
+      const pending = loadPendingMap();
+      Object.keys(pending).forEach(function(repoName) {
+        const item = pending[repoName];
+        if (item && item.puny && !isSysRepoName(repoName)) {
+          window.stavitelEnsureWebHttps(repoName, item.puny, {
+            checkDns: false,
+            syncCnameFile: false,
+            backgroundPoll: true,
+            manualClick: false
+          });
+        }
+      });
+      inspectSelectedRepoHttpsSilently();
+    }, 3200);
+  })();
 </script>
 </body></html>
