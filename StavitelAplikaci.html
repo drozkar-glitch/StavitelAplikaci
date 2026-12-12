@@ -13146,21 +13146,85 @@ jobs:
     if (typeof origClearFiles === 'function') return origClearFiles.apply(this, arguments);
   };
 
-  const origDetectProject = window.detectProjectFromFiles;
-  window.detectProjectFromFiles = function(filesMap) {
-    const baseDet = typeof origDetectProject === 'function' ? origDetectProject.apply(this, arguments) : { appName: null, pkgSegment: null };
-    if (baseDet && (baseDet.appName || baseDet.pkgSegment)) return baseDet;
-    if (filesMap && typeof filesMap === 'object') {
-      const reTag = /STAVITEL_WEB_PROJECT:\s*([A-Za-z0-9_.-]+)/i;
-      const keys = Object.keys(filesMap);
-      for (let i = 0; isLt(i, keys.length); i++) {
-        const val = filesMap[keys[i]];
-        if (typeof val !== 'string') continue;
-        const m = val.match(reTag);
-        if (m && m[1]) return { appName: m[1].trim(), pkgSegment: m[1].trim() };
+  /* STAVITEL_WEB_PAGES_DETECT_FIX_V2 */
+  try {
+    const rawAliases = JSON.parse(localStorage.getItem('stavitel_project_aliases') || '{}') || {};
+    if (Object.prototype.hasOwnProperty.call(rawAliases, 'undefined')) {
+      delete rawAliases['undefined'];
+      localStorage.setItem('stavitel_project_aliases', JSON.stringify(rawAliases));
+    }
+  } catch (_) {}
+
+  function normalizeWebProjId(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  }
+
+  function buildWebProjectDetObject(webName, delegateFn, ctx) {
+    const norm = normalizeWebProjId(webName);
+    let matchedOpt = null;
+    const sel = document.getElementById('projectSelect');
+    if (sel) {
+      const opts = Array.from(sel.options || []);
+      for (let i = 0; isLt(i, opts.length); i++) {
+        const v = String(opts[i].value || '').trim();
+        if (v && !isSystemRepo(v) && normalizeWebProjId(v) === norm) {
+          matchedOpt = v;
+          break;
+        }
       }
     }
-    return baseDet;
+    let det = null;
+    const coreFn = window.__preWinExeDetectProj || window.__preAgp9V2DetectProj || window.__preJsBundleDetectProj || delegateFn;
+    if (typeof coreFn === 'function') {
+      try {
+        det = coreFn.call(ctx, { '.github/workflows/build.yml': 'APP_NAME: ' + webName });
+      } catch (_) {
+        det = null;
+      }
+    }
+    if (!det || typeof det !== 'object') {
+      det = {
+        display: webName,
+        appName: webName,
+        pkgSegment: null,
+        pkg: null,
+        norm: norm,
+        candidates: [norm],
+        matchedKnown: matchedOpt
+      };
+    } else {
+      det.display = webName;
+      det.appName = webName;
+      det.pkg = null;
+      det.pkgSegment = null;
+      if (!det.norm) det.norm = norm;
+      if (!Array.isArray(det.candidates) || det.candidates.length === 0) det.candidates = [norm];
+      else if (det.candidates.indexOf(norm) === -1) det.candidates.push(norm);
+      if (!det.matchedKnown && matchedOpt) det.matchedKnown = matchedOpt;
+    }
+    det.isWebProject = true;
+    return det;
+  }
+
+  const origDetectProject = window.__preWebPagesDetectProj || window.detectProjectFromFiles;
+  window.__preWebPagesDetectProj = origDetectProject;
+  window.detectProjectFromFiles = function(filesMap) {
+    const mapToScan = filesMap || ((typeof stagedFiles !== 'undefined' && stagedFiles) ? stagedFiles : null);
+    if (mapToScan && typeof mapToScan === 'object') {
+      const reTag = /STAVITEL_WEB_PROJECT:\s*([A-Za-z0-9_.-]+)/i;
+      const keys = Object.keys(mapToScan);
+      for (let i = 0; isLt(i, keys.length); i++) {
+        const val = mapToScan[keys[i]];
+        if (typeof val !== 'string') continue;
+        const m = val.match(reTag);
+        if (m && m[1]) {
+          const webName = m[1].trim();
+          markProjectAsWeb(webName, true);
+          return buildWebProjectDetObject(webName, origDetectProject, this);
+        }
+      }
+    }
+    return typeof origDetectProject === 'function' ? origDetectProject.apply(this, arguments) : null;
   };
 
   const origEvaluatePreflight = window.evaluateStavitelPreflight;
