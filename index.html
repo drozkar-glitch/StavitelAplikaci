@@ -13373,5 +13373,176 @@ jobs:
   if (activeAtBoot) syncRepoPagesInfoFromGitHub(activeAtBoot, true);
   setTimeout(function() { mountWebPagesModeCard(); mountStep3WebButtons(); refreshWebPagesUi(); }, 480);
 })();
+
+  /* STAVITEL_WEB_PAGES_NEWPROJ_GUARD_V3 */
+  (function installWebPagesNewProjGuardV3() {
+    if (window.__webPagesNewProjGuardV3Installed) return;
+    window.__webPagesNewProjGuardV3Installed = true;
+
+    function normIdClean(s) {
+      return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+    }
+
+    function toSubdomainSlug(s) {
+      let clean = String(s || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      clean = clean.replace(/^web[-_]+/, '');
+      clean = clean.replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+      return clean;
+    }
+
+    function isRootMaresDomain(dom) {
+      const d = String(dom || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.$/, '');
+      return d === 'mareš.eu' || d === 'www.mareš.eu' || d === 'xn--mare-j6a.eu' || d === 'www.xn--mare-j6a.eu' || d === 'mares.eu' || d === 'www.mares.eu';
+    }
+
+    function resolveCurrentWebProjectName() {
+      const sel = document.getElementById('projectSelect');
+      const repoInp = document.getElementById('repoName');
+      if (sel && sel.value === '__NEW__') {
+        return String(repoInp ? repoInp.value : '').trim();
+      }
+      if (sel && sel.value && sel.value !== '__NEW__') {
+        return String(sel.value).trim();
+      }
+      if (typeof window.getActiveProjectName === 'function') {
+        const act = String(window.getActiveProjectName() || '').trim();
+        if (act && act !== '__NEW__') return act;
+      }
+      return String(repoInp ? repoInp.value : '').trim();
+    }
+
+    function findWebPagesControls() {
+      const btns = Array.from(document.querySelectorAll('button'));
+      let plusBtn = null;
+      btns.forEach(function(b) {
+        const t = String(b.textContent || '').trim();
+        if (!plusBtn && (t.indexOf('+ .mareš.eu') !== -1 || t.indexOf('+.mareš.eu') !== -1)) {
+          plusBtn = b;
+        }
+      });
+      let domInp = document.getElementById('webCustomDomainInput') || document.getElementById('webDomainInput');
+      if (!domInp && plusBtn && plusBtn.parentElement) {
+        domInp = plusBtn.parentElement.querySelector('input');
+      }
+      return { plusBtn: plusBtn, domInp: domInp };
+    }
+
+    function applyDomainValue(domInp, nextVal, isAutoSub) {
+      if (!domInp) return;
+      domInp.value = nextVal;
+      domInp.dataset.autoSub = isAutoSub ? '1' : '0';
+      domInp.dispatchEvent(new Event('input', { bubbles: true }));
+      domInp.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function syncNewProjectSubdomain() {
+      const sel = document.getElementById('projectSelect');
+      if (!sel || sel.value !== '__NEW__') return;
+      const ctrls = findWebPagesControls();
+      const domInp = ctrls.domInp;
+      if (!domInp) return;
+      const proj = resolveCurrentWebProjectName();
+      const curVal = String(domInp.value || '').trim();
+      const wasAuto = domInp.dataset.autoSub === '1';
+      if (!proj) {
+        if (isRootMaresDomain(curVal) || wasAuto) {
+          applyDomainValue(domInp, '', true);
+        }
+        return;
+      }
+      if (normIdClean(proj) === 'mareseu') {
+        if (!curVal || wasAuto) {
+          applyDomainValue(domInp, 'mareš.eu', false);
+        }
+        return;
+      }
+      const slug = toSubdomainSlug(proj);
+      if (!slug) return;
+      const targetSub = slug + '.mareš.eu';
+      if (!curVal || isRootMaresDomain(curVal) || wasAuto) {
+        if (curVal !== targetSub) {
+          applyDomainValue(domInp, targetSub, true);
+        }
+      }
+    }
+
+    document.addEventListener('click', function(ev) {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+      if (!btn) return;
+      const txt = String(btn.textContent || '').trim();
+      if (txt.indexOf('+ .mareš.eu') !== -1 || txt.indexOf('+.mareš.eu') !== -1) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        const ctrls = findWebPagesControls();
+        const domInp = ctrls.domInp;
+        const proj = resolveCurrentWebProjectName();
+        if (!proj) {
+          alert('Nejprve vyplň Název nového projektu v Kroku 1 (např. hollitzer).');
+          const rInp = document.getElementById('repoName');
+          if (rInp) rInp.focus();
+          return;
+        }
+        const isMainMares = normIdClean(proj) === 'mareseu';
+        const targetDom = isMainMares ? 'mareš.eu' : (toSubdomainSlug(proj) + '.mareš.eu');
+        applyDomainValue(domInp, targetDom, !isMainMares);
+        if (typeof window.log === 'function') {
+          window.log('🌐 Nastavena doména projektu ' + proj + ': ' + targetDom, 'ok');
+        }
+        return;
+      }
+      const isPublishOrVerify =
+        btn.id === 'btnWebVerifyDnsHttps' ||
+        txt.indexOf('Ověřit DNS, uložit doménu') !== -1 ||
+        txt.indexOf('publikovat web na GitHub Pages') !== -1 ||
+        txt.indexOf('Jen na GitHub') !== -1;
+      if (isPublishOrVerify) {
+        const ctrls = findWebPagesControls();
+        const domInp = ctrls.domInp;
+        if (!domInp || !domInp.offsetParent) return;
+        const proj = resolveCurrentWebProjectName();
+        const curDom = String(domInp.value || '').trim();
+        if (proj && normIdClean(proj) !== 'mareseu' && isRootMaresDomain(curDom)) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          const suggested = toSubdomainSlug(proj) + '.mareš.eu';
+          const fixNow = confirm(
+            '🛑 OCHRANA HLAVNÍ DOMÉNY mareš.eu\n\n' +
+            'Hlavní doména "mareš.eu" patří tvému hlavnímu webu "mares-eu"!\n' +
+            'Pro projekt "' + proj + '" by ji GitHub odpojil.\n\n' +
+            'Chceš doménu automaticky přepnout na klientskou subdoménu "' + suggested + '"?'
+          );
+          if (fixNow) {
+            applyDomainValue(domInp, suggested, true);
+            if (typeof window.log === 'function') {
+              window.log('🛡️ Doména přepnuta na ' + suggested + ' — klikni na tlačítko publikace znovu.', 'warn');
+            }
+          }
+          return;
+        }
+      }
+    }, true);
+
+    document.addEventListener('input', function(ev) {
+      const t = ev.target;
+      if (!t) return;
+      if (t.id === 'repoName') {
+        syncNewProjectSubdomain();
+      } else {
+        const ctrls = findWebPagesControls();
+        if (ctrls.domInp && t === ctrls.domInp && ev.isTrusted) {
+          ctrls.domInp.dataset.autoSub = '0';
+        }
+      }
+    }, true);
+
+    document.addEventListener('change', function(ev) {
+      const t = ev.target;
+      if (t && (t.id === 'projectSelect' || t.id === 'repoName')) {
+        setTimeout(syncNewProjectSubdomain, 20);
+      }
+    }, true);
+
+    setTimeout(syncNewProjectSubdomain, 30);
+  })();
 </script>
 </body></html>
