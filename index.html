@@ -11663,4 +11663,1651 @@ jobs:
     setTimeout(function() { mountJsBundleModeCard(); mountJsDownloadButton(); refreshJsBundleUi(); }, 450);
   })();
 </script>
+<script id="webPagesPluginScript">
+/* === STAVITEL_WEB_PAGES_PLUGIN_V1 === */
+(function installWebPagesPluginV1() {
+  const LT = String.fromCharCode(60);
+  const GT = String.fromCharCode(62);
+  const SL = String.fromCharCode(47);
+  const NL = String.fromCharCode(10);
+  const CR = String.fromCharCode(13);
+  const SQ = String.fromCharCode(39);
+  const DQ = String.fromCharCode(34);
+
+  const WEB_PROJ_KEY = 'stavitel_web_projects';
+  const WEB_DOMAINS_KEY = 'stavitel_web_domains';
+  const WEB_VIS_KEY = 'stavitel_web_visibility';
+  const WEB_TARGET_DIR_KEY = 'stavitel_web_asset_dir';
+  const JS_PROJ_KEY = 'stavitel_js_projects';
+  const WIN_PROJ_KEY = 'stavitel_win_projects';
+  const LAST_MOB_MODE_KEY = 'stavitel_last_mobile_mode';
+  const BASE_PREVIEW_DOMAIN = 'mareš.eu';
+
+  function isLt(a, b) { return String(a - b).charAt(0) === '-'; }
+  function isGt(a, b) { return isLt(b, a); }
+  function isLte(a, b) { return !isLt(b, a); }
+  function isGte(a, b) { return !isLt(a, b); }
+
+  const nativeFetchFn = window.__stavitelOrigNativeFetch || window.fetch.bind(window);
+  const webBinaryFiles = window.__stavitelWebBinaryFiles || (window.__stavitelWebBinaryFiles = {});
+  const livePagesCache = window.__stavitelWebPagesCache || (window.__stavitelWebPagesCache = {});
+
+  function escHtml(s) {
+    return String(s == null ? '' : s)
+      .split('&').join('&amp;')
+      .split(LT).join('&lt;')
+      .split(GT).join('&gt;')
+      .split(DQ).join('&quot;');
+  }
+
+  function getCreds() {
+    const uIn = document.getElementById('ghUsername');
+    const tIn = document.getElementById('ghToken');
+    const owner = String(localStorage.getItem('stavitel_gh_user') || (uIn && uIn.value) || 'drozkar-glitch').trim();
+    const token = String(localStorage.getItem('stavitel_gh_token') || (tIn && tIn.value) || '').trim();
+    return { owner: owner, token: token };
+  }
+
+  function isSystemRepo(name) {
+    return /^(stavitelaplikaci|ios-keys|stavitelpm|__new__)$/i.test(String(name || '').trim());
+  }
+
+  function getSelectedRepoClean() {
+    const sel = document.getElementById('projectSelect');
+    if (!sel) return '';
+    const val = String(sel.value || '').trim();
+    if (!val || isSystemRepo(val)) return '';
+    return val;
+  }
+
+  function getEffectiveRepoName() {
+    const sel = document.getElementById('projectSelect');
+    if (sel && sel.value === '__NEW__') {
+      const rn = document.getElementById('repoName');
+      return rn ? String(rn.value || '').trim() : '';
+    }
+    return getSelectedRepoClean();
+  }
+
+  function getCurrentMode() {
+    const cm = document.getElementById('cmPublishMode');
+    return cm ? String(cm.value || '') : '';
+  }
+
+  function loadJsonSet(key) {
+    try { return new Set(JSON.parse(localStorage.getItem(key) || '[]')); }
+    catch (_) { return new Set(); }
+  }
+
+  function loadJsonMap(key) {
+    try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; }
+    catch (_) { return {}; }
+  }
+
+  function getWebProjectsSet() {
+    const s = loadJsonSet(WEB_PROJ_KEY);
+    const unmark = loadJsonSet(WEB_PROJ_KEY + '_unmarked');
+    if (!unmark.has('mares-eu')) s.add('mares-eu');
+    return s;
+  }
+
+  function markProjectAsWeb(repoName, isWeb) {
+    const clean = String(repoName || '').trim();
+    if (!clean || isSystemRepo(clean)) return;
+    const s = getWebProjectsSet();
+    const unmark = loadJsonSet(WEB_PROJ_KEY + '_unmarked');
+    if (isWeb) {
+      s.add(clean);
+      unmark.delete(clean);
+    } else {
+      s.delete(clean);
+      unmark.add(clean);
+    }
+    localStorage.setItem(WEB_PROJ_KEY, JSON.stringify(Array.from(s)));
+    localStorage.setItem(WEB_PROJ_KEY + '_unmarked', JSON.stringify(Array.from(unmark)));
+  }
+
+  // --- RFC 3492 Punycode (IDN Unicode a ASCII) ---
+  function punyAdapt(delta, numPoints, firstTime) {
+    let d = firstTime ? Math.floor(delta / 700) : Math.floor(delta / 2);
+    d += Math.floor(d / numPoints);
+    let k = 0;
+    while (isGt(d, 455)) {
+      d = Math.floor(d / 35);
+      k += 36;
+    }
+    return k + Math.floor((36 * d) / (d + 38));
+  }
+
+  function punyDigitToBasic(digit) {
+    return String.fromCharCode(isLt(digit, 26) ? (97 + digit) : (22 + digit));
+  }
+
+  function punyBasicToDigit(cp) {
+    if (isGte(cp, 48) && isLte(cp, 57)) return cp - 22;
+    if (isGte(cp, 65) && isLte(cp, 90)) return cp - 65;
+    if (isGte(cp, 97) && isLte(cp, 122)) return cp - 97;
+    return 36;
+  }
+
+  function encodePunycodeLabel(label) {
+    const cps = Array.from(label).map(function(ch) { return ch.codePointAt(0); });
+    let allAscii = true;
+    for (let i = 0; isLt(i, cps.length); i++) {
+      if (isGte(cps[i], 128)) { allAscii = false; break; }
+    }
+    if (allAscii) return label;
+    const basic = [];
+    for (let i = 0; isLt(i, cps.length); i++) {
+      if (isLt(cps[i], 128)) basic.push(String.fromCharCode(cps[i]));
+    }
+    let h = basic.length;
+    const b = h;
+    const out = basic.slice();
+    if (isGt(b, 0)) out.push('-');
+    let n = 128;
+    let delta = 0;
+    let bias = 72;
+    while (isLt(h, cps.length)) {
+      let m = 2147483647;
+      for (let i = 0; isLt(i, cps.length); i++) {
+        if (isGte(cps[i], n) && isLt(cps[i], m)) m = cps[i];
+      }
+      delta += (m - n) * (h + 1);
+      n = m;
+      for (let i = 0; isLt(i, cps.length); i++) {
+        const c = cps[i];
+        if (isLt(c, n)) delta++;
+        if (c === n) {
+          let q = delta;
+          for (let k = 36; ; k += 36) {
+            const t = isLte(k, bias) ? 1 : (isGte(k, bias + 26) ? 26 : (k - bias));
+            if (isLt(q, t)) break;
+            const rem = t + ((q - t) % (36 - t));
+            out.push(punyDigitToBasic(rem));
+            q = Math.floor((q - t) / (36 - t));
+          }
+          out.push(punyDigitToBasic(q));
+          bias = punyAdapt(delta, h + 1, h === b);
+          delta = 0;
+          h++;
+        }
+      }
+      delta++;
+      n++;
+    }
+    return 'xn--' + out.join('');
+  }
+
+  function decodePunycodeLabel(enc) {
+    try {
+      let n = 128;
+      let i = 0;
+      let bias = 72;
+      const output = [];
+      const b = enc.lastIndexOf('-');
+      if (isGt(b, 0)) {
+        for (let j = 0; isLt(j, b); j++) output.push(enc.charCodeAt(j));
+      }
+      let idx = isGt(b, -1) ? (b + 1) : 0;
+      while (isLt(idx, enc.length)) {
+        const oldi = i;
+        let w = 1;
+        for (let k = 36; ; k += 36) {
+          if (isGte(idx, enc.length)) return 'xn--' + enc;
+          const digit = punyBasicToDigit(enc.charCodeAt(idx++));
+          if (isGte(digit, 36)) return 'xn--' + enc;
+          i += digit * w;
+          const t = isLte(k, bias) ? 1 : (isGte(k, bias + 26) ? 26 : (k - bias));
+          if (isLt(digit, t)) break;
+          w *= (36 - t);
+        }
+        const outLenPlus1 = output.length + 1;
+        bias = punyAdapt(i - oldi, outLenPlus1, oldi === 0);
+        n += Math.floor(i / outLenPlus1);
+        i = i % outLenPlus1;
+        output.splice(i, 0, n);
+        i++;
+      }
+      return output.map(function(cp) { return String.fromCodePoint(cp); }).join('');
+    } catch (_) {
+      return 'xn--' + enc;
+    }
+  }
+
+  function cleanDomainRaw(raw) {
+    let s = String(raw || '').trim().toLowerCase();
+    if (!s) return '';
+    s = s.replace(/^https?:\/\//i, '');
+    s = s.split(SL)[0].split('?')[0].split('#')[0].split(':')[0];
+    s = s.replace(/^\.+|\.+$/g, '').replace(/\s+/g, '');
+    return s;
+  }
+
+  function domainToAscii(raw) {
+    const clean = cleanDomainRaw(raw);
+    if (!clean) return '';
+    const parts = clean.split('.').filter(Boolean);
+    const asciiParts = parts.map(function(lbl) {
+      if (lbl.indexOf('xn--') === 0) return lbl;
+      return encodePunycodeLabel(lbl);
+    });
+    const manual = asciiParts.join('.');
+    try {
+      const u = new URL('http:' + SL + SL + clean);
+      if (u && u.hostname && /^[a-z0-9.-]+$/i.test(u.hostname)) {
+        return u.hostname.toLowerCase().replace(/\.+$/g, '');
+      }
+    } catch (_) {}
+    return manual;
+  }
+
+  function domainToUnicode(raw) {
+    const clean = cleanDomainRaw(raw);
+    if (!clean) return '';
+    return clean.split('.').filter(Boolean).map(function(lbl) {
+      if (lbl.indexOf('xn--') === 0) return decodePunycodeLabel(lbl.slice(4));
+      return lbl;
+    }).join('.');
+  }
+
+  function isValidAsciiDomain(asciiDom) {
+    if (!asciiDom) return true;
+    const parts = asciiDom.split('.');
+    if (isLt(parts.length, 2)) return false;
+    for (let i = 0; isLt(i, parts.length); i++) {
+      const p = parts[i];
+      if (!p || isGt(p.length, 63)) return false;
+      if (!/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(p)) return false;
+    }
+    return isGte(parts[parts.length - 1].length, 2);
+  }
+
+  function isClientPreviewSubdomain(asciiDom) {
+    if (!asciiDom) return false;
+    const suffix = '.xn--mare-j6a.eu';
+    if (asciiDom.endsWith(suffix)) {
+      const sub = asciiDom.slice(0, asciiDom.length - suffix.length);
+      if (sub && sub !== 'www') return true;
+    }
+    return false;
+  }
+
+  function getRememberedDomain(repoName) {
+    const m = loadJsonMap(WEB_DOMAINS_KEY);
+    if (repoName && Object.prototype.hasOwnProperty.call(m, repoName)) return m[repoName];
+    if (repoName === 'mares-eu') return BASE_PREVIEW_DOMAIN;
+    return '';
+  }
+
+  function rememberDomain(repoName, domainStr) {
+    if (!repoName || isSystemRepo(repoName)) return;
+    const m = loadJsonMap(WEB_DOMAINS_KEY);
+    m[repoName] = domainToUnicode(domainStr);
+    localStorage.setItem(WEB_DOMAINS_KEY, JSON.stringify(m));
+  }
+
+  function getRepoVisibilityMode(repoName, asciiDom) {
+    const m = loadJsonMap(WEB_VIS_KEY);
+    if (repoName && (m[repoName] === 'noindex' || m[repoName] === 'public')) return m[repoName];
+    return isClientPreviewSubdomain(asciiDom) ? 'noindex' : 'public';
+  }
+
+  function setRepoVisibilityMode(repoName, vis) {
+    const v = vis === 'noindex' ? 'noindex' : 'public';
+    localStorage.setItem(WEB_VIS_KEY + '_current', v);
+    if (repoName && !isSystemRepo(repoName)) {
+      const m = loadJsonMap(WEB_VIS_KEY);
+      m[repoName] = v;
+      localStorage.setItem(WEB_VIS_KEY, JSON.stringify(m));
+    }
+  }
+
+  function getAssetTargetFolder() {
+    return localStorage.getItem(WEB_TARGET_DIR_KEY) === 'root' ? 'root' : 'assets';
+  }
+
+  function setAssetTargetFolder(dirMode) {
+    localStorage.setItem(WEB_TARGET_DIR_KEY, dirMode === 'root' ? 'root' : 'assets');
+  }
+
+  function uint8ToBase64(bytes) {
+    const chunks = [];
+    const step = 8192;
+    for (let i = 0; isLt(i, bytes.length); i += step) {
+      const sub = bytes.subarray(i, Math.min(i + step, bytes.length));
+      let s = '';
+      for (let j = 0; isLt(j, sub.length); j++) s += String.fromCharCode(sub[j]);
+      chunks.push(s);
+    }
+    return btoa(chunks.join(''));
+  }
+
+  function decodeB64Utf8Local(b64) {
+    const clean = String(b64 || '').replace(/\s+/g, '');
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; isLt(i, bin.length); i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+
+  // --- Styly pro 6. kartu a modaly ---
+  let st = document.getElementById('stavitelWebPagesPluginCss');
+  if (!st) {
+    st = document.createElement('style');
+    st.id = 'stavitelWebPagesPluginCss';
+    document.head.appendChild(st);
+  }
+  st.textContent = [
+    '@media (min-width: 821px) {',
+    '  #modeCard_web_pages { grid-column: 1 ' + SL + ' -1 !important; }',
+    '}',
+    '#modeCard_web_pages.active-web { border-color: #14b8a6 !important; background: rgba(20, 184, 166, 0.13) !important; box-shadow: 0 0 0 1px rgba(45, 212, 191, 0.35) !important; }',
+    '#modeCard_web_pages.active-web .mode-check { background: #0d9488 !important; color: #f0fdfa !important; }',
+    '#webVisRow { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 6px !important; width: 100% !important; box-sizing: border-box !important; }',
+    '#webVisRow ' + GT + ' button { width: 100% !important; min-width: 0 !important; min-height: 36px !important; padding: 6px 8px !important; font-size: 12px !important; line-height: 1.2 !important; overflow: hidden !important; text-overflow: ellipsis !important; white-space: nowrap !important; display: flex !important; align-items: center !important; justify-content: center !important; box-sizing: border-box !important; margin: 0 !important; }',
+    '#webQuickActionsRow { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)) !important; gap: 6px !important; width: 100% !important; box-sizing: border-box !important; }',
+    '#webQuickActionsRow ' + GT + ' button { min-height: 35px !important; padding: 6px 10px !important; font-size: 12px !important; border-radius: 8px !important; font-weight: 600 !important; cursor: pointer !important; display: flex !important; align-items: center !important; justify-content: center !important; gap: 5px !important; }',
+    'html body div.tools-buttons ' + GT + ' #btnOpenLiveWebLeft, html body div.tools-buttons ' + GT + ' #btnOpenWebPortfolioLeft { flex: 1 1 100% !important; grid-column: 1 ' + SL + ' -1 !important; width: 100% !important; min-height: 44px !important; box-sizing: border-box !important; }'
+  ].join(NL);
+
+  function getBestLiveUrlForRepo(repoName) {
+    const creds = getCreds();
+    const domIn = document.getElementById('webCustomDomainInput');
+    const activeRepo = getEffectiveRepoName();
+    let uniDom = (repoName && repoName === activeRepo && domIn) ? domainToUnicode(domIn.value) : getRememberedDomain(repoName);
+    const cached = repoName ? livePagesCache[repoName] : null;
+    if (!uniDom && cached && cached.cname) uniDom = domainToUnicode(cached.cname);
+    if (uniDom) {
+      const ascii = domainToAscii(uniDom);
+      const proto = (cached && cached.https_enforced === false) ? 'http:' : 'https:';
+      return { displayUrl: proto + SL + SL + uniDom + SL, openUrl: proto + SL + SL + ascii + SL, unicodeDomain: uniDom, asciiDomain: ascii };
+    }
+    if (cached && cached.html_url) {
+      return { displayUrl: cached.html_url, openUrl: cached.html_url, unicodeDomain: '', asciiDomain: '' };
+    }
+    if (repoName) {
+      const defUrl = 'https:' + SL + SL + creds.owner + '.github.io' + SL + repoName + SL;
+      return { displayUrl: defUrl, openUrl: defUrl, unicodeDomain: '', asciiDomain: '' };
+    }
+    return { displayUrl: '', openUrl: '', unicodeDomain: '', asciiDomain: '' };
+  }
+
+  function updateStep3WebBtnLabels() {
+    const btnOpen = document.getElementById('btnOpenLiveWebLeft');
+    if (btnOpen && !btnOpen.disabled) {
+      const repo = getSelectedRepoClean();
+      if (repo) {
+        const info = getBestLiveUrlForRepo(repo);
+        const labelTarget = info.unicodeDomain ? info.unicodeDomain : repo;
+        btnOpen.textContent = '🌐 Otevřít živý web: ' + labelTarget + ' (' + repo + ')';
+      } else {
+        btnOpen.textContent = '🌐 Otevřít živý web projektu';
+      }
+    }
+  }
+
+  function renderWebBinaryList() {
+    const box = document.getElementById('webBinaryListBox');
+    if (!box) return;
+    const keys = Object.keys(webBinaryFiles).sort();
+    if (keys.length === 0) {
+      box.style.display = 'none';
+      box.innerHTML = '';
+      return;
+    }
+    let totalBytes = 0;
+    const rows = keys.map(function(p) {
+      const item = webBinaryFiles[p];
+      totalBytes += (item.size || 0);
+      const kb = ((item.size || 0) / 1024).toFixed(1).replace('.', ',');
+      return [
+        LT + 'div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;background:rgba(15,23,42,0.65);border:1px solid rgba(45,212,191,0.28);border-radius:6px;font-size:11.5px;"' + GT,
+          LT + 'span style="color:#ccfbf1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"' + GT + '🖼️ ' + LT + 'code style="color:#5eead4;"' + GT + escHtml(p) + LT + SL + 'code' + GT + ' (' + kb + ' KB)' + LT + SL + 'span' + GT,
+          LT + 'div style="display:flex;gap:4px;flex-shrink:0;"' + GT,
+            LT + 'button type="button" data-copy-asset="' + escHtml(p) + '" style="background:rgba(20,184,166,0.22);color:#99f6e4;border:1px solid rgba(45,212,191,0.4);border-radius:5px;padding:2px 6px;font-size:11px;cursor:pointer;"' + GT + '📋 cesta' + LT + SL + 'button' + GT,
+            LT + 'button type="button" data-del-asset="' + escHtml(p) + '" style="background:rgba(239,68,68,0.2);color:#fecaca;border:1px solid rgba(248,113,113,0.4);border-radius:5px;padding:2px 6px;font-size:11px;cursor:pointer;"' + GT + '✖' + LT + SL + 'button' + GT,
+          LT + SL + 'div' + GT,
+        LT + SL + 'div' + GT
+      ].join('');
+    });
+    const totKb = (totalBytes / 1024).toFixed(1).replace('.', ',');
+    box.style.display = 'flex';
+    box.innerHTML = [
+      LT + 'div style="display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:#99f6e4;font-weight:600;"' + GT,
+        LT + 'span' + GT + '📎 Připravené binární přílohy k nahrání (' + keys.length + ' • ' + totKb + ' KB):' + LT + SL + 'span' + GT,
+        LT + 'button type="button" id="btnClearWebBinaries" style="background:transparent;color:#fca5a5;border:none;font-size:11px;cursor:pointer;text-decoration:underline;"' + GT + 'Vyčistit přílohy' + LT + SL + 'button' + GT,
+      LT + SL + 'div' + GT,
+      rows.join('')
+    ].join('');
+    const clrBtn = document.getElementById('btnClearWebBinaries');
+    if (clrBtn) {
+      clrBtn.onclick = function(e) {
+        e.stopPropagation();
+        Object.keys(webBinaryFiles).forEach(function(k) { delete webBinaryFiles[k]; });
+        renderWebBinaryList();
+        if (typeof window.evaluateStavitelPreflight === 'function') window.evaluateStavitelPreflight();
+      };
+    }
+    box.querySelectorAll('[data-del-asset]').forEach(function(b) {
+      b.onclick = function(e) {
+        e.stopPropagation();
+        const k = b.getAttribute('data-del-asset');
+        if (k) delete webBinaryFiles[k];
+        renderWebBinaryList();
+      };
+    });
+    box.querySelectorAll('[data-copy-asset]').forEach(function(b) {
+      b.onclick = async function(e) {
+        e.stopPropagation();
+        const k = b.getAttribute('data-copy-asset') || '';
+        try { await navigator.clipboard.writeText(k); b.textContent = '✓'; setTimeout(function() { b.textContent = '📋 cesta'; }, 900); } catch (_) {}
+      };
+    });
+  }
+
+  function refreshWebPagesUi() {
+    const mode = getCurrentMode();
+    const isWeb = (mode === 'web_pages');
+    const card = document.getElementById('modeCard_web_pages');
+    const chk = document.getElementById('modeCheck_web_pages');
+    const box = document.getElementById('webPagesTogglesBox');
+    if (card) card.classList.toggle('active-web', isWeb);
+    if (chk) chk.textContent = isWeb ? '✔ Aktivní' : 'Vybrat';
+    if (box) box.style.display = isWeb ? 'flex' : 'none';
+
+    const repo = getEffectiveRepoName();
+    const domIn = document.getElementById('webCustomDomainInput');
+    const punyLine = document.getElementById('webPunycodePreviewLine');
+    const asciiDom = domIn ? domainToAscii(domIn.value) : '';
+    const uniDom = domIn ? domainToUnicode(domIn.value) : '';
+
+    if (punyLine) {
+      const cached = repo ? livePagesCache[repo] : null;
+      const parts = [];
+      if (asciiDom) {
+        if (!isValidAsciiDomain(asciiDom)) {
+          parts.push('⚠ Neplatný tvar domény');
+        } else if (asciiDom !== uniDom) {
+          parts.push('Punycode CNAME: ' + asciiDom);
+        } else {
+          parts.push('CNAME: ' + asciiDom);
+        }
+      } else {
+        const creds = getCreds();
+        parts.push('Adresa bez vlastní domény: ' + creds.owner + '.github.io' + SL + (repo || '[projekt]') + SL);
+      }
+      if (cached) {
+        if (cached.notEnabled) {
+          parts.push('⚪ Pages se zapnou při 1. publikaci');
+        } else {
+          parts.push(cached.status === 'built' ? '✅ Pages běží' : ('⏳ Stav: ' + (cached.status || 'čeká')));
+          parts.push(cached.https_enforced ? '🔒 HTTPS aktivní' : '🔓 HTTPS zatím vypnuto');
+        }
+      }
+      punyLine.textContent = parts.join('  •  ');
+      punyLine.style.color = (!isValidAsciiDomain(asciiDom)) ? '#fca5a5' : '#99f6e4';
+    }
+
+    const vis = getRepoVisibilityMode(repo, asciiDom);
+    const bNoIdx = document.getElementById('btnWebVisNoindex');
+    const bPub = document.getElementById('btnWebVisPublic');
+    if (bNoIdx) {
+      const act = (vis === 'noindex');
+      bNoIdx.textContent = act ? '👁️ Klientský náhled (noindex) ✓' : '👁️ Klientský náhled (noindex)';
+      bNoIdx.style.cssText = act
+        ? 'border-radius:8px;font-weight:700;cursor:pointer;background:rgba(245,158,11,0.25);border:1.5px solid #f59e0b;color:#fffbeb;'
+        : 'border-radius:8px;font-weight:500;cursor:pointer;background:rgba(15,23,42,0.6);border:1px solid rgba(148,163,184,0.3);color:#94a3b8;';
+    }
+    if (bPub) {
+      const act = (vis === 'public');
+      bPub.textContent = act ? '🌍 Veřejný ostrý web ✓' : '🌍 Veřejný ostrý web';
+      bPub.style.cssText = act
+        ? 'border-radius:8px;font-weight:700;cursor:pointer;background:rgba(20,184,166,0.26);border:1.5px solid #14b8a6;color:#f0fdfa;'
+        : 'border-radius:8px;font-weight:500;cursor:pointer;background:rgba(15,23,42,0.6);border:1px solid rgba(148,163,184,0.3);color:#94a3b8;';
+    }
+
+    const dirBtn = document.getElementById('btnWebAssetTargetDir');
+    if (dirBtn) {
+      const isRoot = getAssetTargetFolder() === 'root';
+      dirBtn.textContent = isRoot ? '📁 Přílohy do: kořen /' : '📁 Přílohy do: assets/';
+    }
+
+    if (isWeb) {
+      const btnAll = document.getElementById('btnAll');
+      if (btnAll) {
+        const noFs = (typeof window.showDirectoryPicker !== 'function') || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '');
+        btnAll.textContent = noFs
+          ? '🌐 Publikovat web na GitHub Pages (bez kompilace)'
+          : '🌐 Uložit na disk + publikovat web na GitHub Pages';
+      }
+    }
+    renderWebBinaryList();
+    updateStep3WebBtnLabels();
+  }
+
+  async function syncRepoPagesInfoFromGitHub(repoName, quiet) {
+    if (!repoName || isSystemRepo(repoName)) return null;
+    const creds = getCreds();
+    if (!creds.owner || !creds.token) return null;
+    try {
+      const rRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + repoName + '?_cb=' + Date.now(), creds.token);
+      if (!rRes.ok) return null;
+      const rJson = await rRes.json();
+      if (!rJson.has_pages && !getWebProjectsSet().has(repoName)) return null;
+      const pRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + repoName + SL + 'pages?_cb=' + Date.now(), creds.token);
+      if (pRes.status === 404) {
+        livePagesCache[repoName] = { notEnabled: true };
+        refreshWebPagesUi();
+        return livePagesCache[repoName];
+      }
+      if (!pRes.ok) return null;
+      const pJson = await pRes.json();
+      livePagesCache[repoName] = pJson;
+
+      if (!getWebProjectsSet().has(repoName)) {
+        const wfRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + repoName + SL + 'contents' + SL + '.github' + SL + 'workflows' + SL + 'build.yml?_cb=' + Date.now(), creds.token);
+        if (wfRes.status === 404) {
+          markProjectAsWeb(repoName, true);
+          if (getSelectedRepoClean() === repoName && getCurrentMode() !== 'web_pages') {
+            window.selectBuildMode('web_pages');
+          }
+        }
+      }
+
+      if (pJson.cname) {
+        rememberDomain(repoName, pJson.cname);
+        const domIn = document.getElementById('webCustomDomainInput');
+        if (domIn && getEffectiveRepoName() === repoName && !domIn.__userTyping) {
+          domIn.value = domainToUnicode(pJson.cname);
+        }
+      }
+      refreshWebPagesUi();
+      if (!quiet && typeof window.log === 'function') {
+        const uDom = pJson.cname ? domainToUnicode(pJson.cname) : (pJson.html_url || repoName);
+        window.log('🌐 Stav GitHub Pages (' + repoName + '): ' + uDom + ' • build=' + (pJson.status || 'ok') + ' • HTTPS=' + (pJson.https_enforced ? 'AKTIVNÍ' : 'vypnuto'), pJson.https_enforced ? 'ok' : 'warn');
+      }
+      return pJson;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function queryGoogleDoH(name, type) {
+    try {
+      const url = 'https:' + SL + SL + 'dns.google' + SL + 'resolve?name=' + encodeURIComponent(name) + '&type=' + encodeURIComponent(type) + '&_cb=' + Date.now();
+      const r = await nativeFetchFn(url, { cache: 'no-store' });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function verifyDnsAndEnableHttpsForActiveRepo() {
+    const creds = getCreds();
+    if (!creds.owner || !creds.token) { alert('Nejprve vyplň GitHub jméno a token.'); return; }
+    const repo = getSelectedRepoClean();
+    if (!repo) { alert('Nejprve v Kroku 1 vyber existující webový repozitář (např. mares-eu).'); return; }
+    const btn = document.getElementById('btnWebVerifyDnsHttps');
+    const domIn = document.getElementById('webCustomDomainInput');
+    const rawDom = domIn ? String(domIn.value || '').trim() : '';
+    const allowClear = Boolean(domIn && domIn.__explicitlyCleared);
+    const asciiDom = domainToAscii(rawDom);
+    const uniDom = domainToUnicode(rawDom);
+    if (asciiDom && !isValidAsciiDomain(asciiDom)) {
+      alert('Zadaná doména nemá platný tvar: ' + rawDom);
+      return;
+    }
+
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Ověřuji DNS a HTTPS...'; }
+    try {
+      if (asciiDom) {
+        rememberDomain(repo, uniDom);
+        const dnsA = await queryGoogleDoH(asciiDom, 'A');
+        const dnsAaaa = await queryGoogleDoH(asciiDom, 'AAAA');
+        const ghIps = ['185.199.108.153', '185.199.109.153', '185.199.110.153', '185.199.111.153'];
+        if (dnsA) {
+          if (dnsA.Status === 2) {
+            window.log('⏳ Veřejné DNS (8.8.8.8) pro ' + uniDom + ' (' + asciiDom + ') zatím vrací SERVFAIL — registrátor (FORPSI) ještě nenačetl novou zónu.', 'warn');
+          } else if (dnsA.Status === 3) {
+            window.log('⚠ Veřejné DNS hlásí NXDOMAIN pro ' + uniDom + ' (' + asciiDom + ') — zkontroluj A / CNAME záznam u FORPSI.', 'warn');
+          } else {
+            const answers = Array.isArray(dnsA.Answer) ? dnsA.Answer : [];
+            const aVals = answers.filter(function(a) { return a.type === 1; }).map(function(a) { return a.data; });
+            const cnameVals = answers.filter(function(a) { return a.type === 5; }).map(function(a) { return a.data; });
+            const hasGhIp = aVals.some(function(ip) { return ghIps.indexOf(ip) !== -1; });
+            const foreignIps = aVals.filter(function(ip) { return ghIps.indexOf(ip) === -1; });
+            if (hasGhIp && foreignIps.length === 0) {
+              const targetInfo = cnameVals.length ? ('CNAME ' + cnameVals.join(', ')) : aVals.join(', ');
+              window.log('✅ Veřejné DNS pro ' + uniDom + ' (' + asciiDom + ') je aktivní a míří na GitHub Pages (' + targetInfo + ').', 'ok');
+            } else if (foreignIps.length !== 0) {
+              window.log('⚠ DNS pro ' + uniDom + ' vrací cizí IP adresy (' + foreignIps.join(', ') + ') — smaž staré parkovací A záznamy u registrátora!', 'err');
+            } else {
+              window.log('⏳ DNS pro ' + uniDom + ' zatím nevrací IP adresy GitHubu.', 'warn');
+            }
+          }
+        }
+        if (dnsAaaa && Array.isArray(dnsAaaa.Answer)) {
+          const badV6 = dnsAaaa.Answer.filter(function(a) {
+            return a.type === 28 && String(a.data || '').toLowerCase().indexOf('2606:50c0:800') !== 0;
+          });
+          if (badV6.length !== 0) {
+            const badV6List = badV6.map(function(x) { return x.data; }).join(', ');
+            window.log('⚠ Pozor: u domény ' + uniDom + ' visí cizí IPv6 AAAA záznam (' + badV6List + '), který blokuje vystavení SSL certifikátu na GitHubu!', 'err');
+          }
+        }
+      }
+
+      await ensurePagesAndDomainOnRepo(creds.owner, creds.token, repo, asciiDom, true, allowClear);
+      const pData = await syncRepoPagesInfoFromGitHub(repo, true);
+      if (pData && pData.https_enforced) {
+        window.log('🔒 Hotovo! Doména ' + (uniDom || repo) + ' má aktivní a vynucené HTTPS spojení.', 'ok');
+      } else if (pData && asciiDom) {
+        const certState = (pData.https_certificate && pData.https_certificate.state) ? pData.https_certificate.state : ('čeká na DNS / Let' + SQ + 's Encrypt');
+        window.log('ℹ️ Doména ' + uniDom + ' (' + asciiDom + ') je na GitHubu nastavena. Stav SSL certifikátu: ' + certState + '. Jakmile certifikát doběhne, klikni znovu a HTTPS se uzamkne.', 'warn');
+      }
+    } catch (err) {
+      window.log('❌ Chyba při ověřování DNS / HTTPS: ' + err.message, 'err');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '🔒 Ověřit DNS, uložit doménu & HTTPS'; }
+      refreshWebPagesUi();
+    }
+  }
+
+  function buildManagedRobotsTxt(visMode) {
+    if (visMode === 'noindex') {
+      return ['# Managed by Stavitel Web Plugin (client_preview)', 'User-agent: *', 'Disallow: /', ''].join(NL);
+    }
+    return ['# Managed by Stavitel Web Plugin (public_live)', 'User-agent: *', 'Allow: /', ''].join(NL);
+  }
+
+  async function ensurePagesAndDomainOnRepo(owner, token, repoName, asciiDom, updateTreeFilesIfNeeded, allowClearDomain) {
+    const rRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + '?_cb=' + Date.now(), token);
+    if (!rRes.ok) throw new Error('Repozitář ' + repoName + ' nebyl na GitHubu nalezen.');
+    const rJson = await rRes.json();
+    const branch = rJson.default_branch || 'main';
+    let effectiveDom = asciiDom;
+
+    if (updateTreeFilesIfNeeded) {
+      const refRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'git' + SL + 'ref' + SL + 'heads' + SL + encodeURIComponent(branch) + '?_cb=' + Date.now(), token);
+      if (refRes.ok) {
+        const headSha = (await refRes.json()).object.sha;
+        const comRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'git' + SL + 'commits' + SL + headSha, token);
+        const baseTreeSha = (await comRes.json()).tree.sha;
+        const trRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'git' + SL + 'trees' + SL + baseTreeSha, token);
+        const rootItems = trRes.ok ? ((await trRes.json()).tree || []) : [];
+        const hasCname = rootItems.some(function(x) { return x.path === 'CNAME'; });
+        const hasNoJekyll = rootItems.some(function(x) { return x.path === '.nojekyll'; });
+        const robotsItem = rootItems.find(function(x) { return x.path === 'robots.txt'; });
+
+        let curCname = '';
+        if (hasCname) {
+          const cEntry = rootItems.find(function(x) { return x.path === 'CNAME'; });
+          const bRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'git' + SL + 'blobs' + SL + cEntry.sha, token);
+          if (bRes.ok) curCname = domainToAscii(decodeB64Utf8Local((await bRes.json()).content).trim());
+        }
+        if (!effectiveDom && !allowClearDomain && curCname) {
+          effectiveDom = curCname;
+        }
+
+        let curRobots = '';
+        let canManageRobots = !robotsItem;
+        if (robotsItem) {
+          const rbRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'git' + SL + 'blobs' + SL + robotsItem.sha, token);
+          if (rbRes.ok) {
+            curRobots = decodeB64Utf8Local((await rbRes.json()).content);
+            if (curRobots.indexOf('# Managed by Stavitel Web Plugin') === 0) canManageRobots = true;
+          }
+        }
+
+        const vis = getRepoVisibilityMode(repoName, effectiveDom);
+        const desiredRobots = buildManagedRobotsTxt(vis);
+        const treeChanges = [];
+        if (effectiveDom && curCname !== effectiveDom) {
+          treeChanges.push({ path: 'CNAME', mode: '100644', type: 'blob', content: effectiveDom + NL });
+        } else if (!effectiveDom && allowClearDomain && hasCname) {
+          treeChanges.push({ path: 'CNAME', mode: '100644', type: 'blob', sha: null });
+        }
+        if (!hasNoJekyll) {
+          treeChanges.push({ path: '.nojekyll', mode: '100644', type: 'blob', content: '' });
+        }
+        if (canManageRobots && curRobots.trim() !== desiredRobots.trim()) {
+          treeChanges.push({ path: 'robots.txt', mode: '100644', type: 'blob', content: desiredRobots });
+        }
+        if (treeChanges.length !== 0) {
+          const ntRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'git' + SL + 'trees', token, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ base_tree: baseTreeSha, tree: treeChanges })
+          });
+          if (ntRes.ok) {
+            const ntSha = (await ntRes.json()).sha;
+            const ncRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'git' + SL + 'commits', token, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ message: 'Update web domain / Pages config [skip ci]', tree: ntSha, parents: [headSha] })
+            });
+            if (ncRes.ok) {
+              const ncSha = (await ncRes.json()).sha;
+              await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'git' + SL + 'refs' + SL + 'heads' + SL + encodeURIComponent(branch), token, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sha: ncSha })
+              });
+            }
+          }
+        }
+      }
+    }
+
+    let pCheck = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'pages?_cb=' + Date.now(), token);
+    if (pCheck.status === 404) {
+      await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'pages', token, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ build_type: 'legacy', source: { branch: branch, path: SL } })
+      });
+    } else if (pCheck.ok && !effectiveDom && !allowClearDomain) {
+      try {
+        const existingPages = await pCheck.json();
+        if (existingPages && existingPages.cname) effectiveDom = domainToAscii(existingPages.cname);
+      } catch (_) {}
+    }
+
+    if (effectiveDom || allowClearDomain) {
+      await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'pages', token, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cname: effectiveDom || null, source: { branch: branch, path: SL } })
+      });
+    }
+
+    if (effectiveDom) {
+      const enfRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'pages', token, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cname: effectiveDom, https_enforced: true, source: { branch: branch, path: SL } })
+      });
+      if (!enfRes.ok) {
+        await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + owner + SL + repoName + SL + 'pages' + SL + 'builds', token, { method: 'POST' });
+      }
+    }
+  }
+
+  async function uploadWebPagesToGitHub(repoName, commitMsg, allowEmptyStaged) {
+    const cleanRepo = String(repoName || '').trim();
+    if (!cleanRepo) { alert('Zadej nebo vyber název webového projektu v Kroku 1.'); return false; }
+    if (isSystemRepo(cleanRepo)) {
+      window.log('🛑 Systémový repozitář ' + cleanRepo + ' je chráněný a nelze do něj nahrávat webové projekty.', 'err');
+      return false;
+    }
+    const creds = getCreds();
+    if (!creds.owner || !creds.token) { alert('Nejprve vyplň GitHub jméno a token.'); return false; }
+
+    const textKeys = (typeof stagedFiles !== 'undefined' && stagedFiles) ? Object.keys(stagedFiles) : [];
+    const binKeys = Object.keys(webBinaryFiles);
+    if (!allowEmptyStaged && textKeys.length === 0 && binKeys.length === 0) {
+      alert('V paměti Kroku 3 nejsou žádné soubory webu ani nahrané obrázky. Pokud chceš jen uložit změnu domény nebo zapnout HTTPS, klikni na kartě na [🔒 Ověřit DNS, uložit doménu & HTTPS].');
+      return false;
+    }
+
+    const domIn = document.getElementById('webCustomDomainInput');
+    const allowClear = Boolean(domIn && domIn.__explicitlyCleared);
+    let rawDom = domIn ? String(domIn.value || '').trim() : '';
+    if (!rawDom && !allowClear) {
+      rawDom = getRememberedDomain(cleanRepo);
+    }
+    let asciiDom = domainToAscii(rawDom);
+    let uniDom = domainToUnicode(rawDom);
+    if (asciiDom && !isValidAsciiDomain(asciiDom)) {
+      alert('Zadaná vlastní doména nemá platný tvar: ' + rawDom);
+      return false;
+    }
+
+    try {
+      window.log('🌐 Připravuji publikaci webu do repozitáře ' + cleanRepo + '...', 'warn');
+      let rRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + '?_cb=' + Date.now(), creds.token);
+      let rJson = null;
+      if (rRes.status === 404) {
+        window.log('✨ Zakládám nový veřejný webový repozitář ' + cleanRepo + ' na GitHubu...', 'warn');
+        const crRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'user' + SL + 'repos', creds.token, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: cleanRepo, private: false, auto_init: true, description: 'Web project (' + (uniDom || cleanRepo) + ')' })
+        });
+        if (!crRes.ok) throw new Error('Nepodařilo se založit repozitář ' + cleanRepo + ' (HTTP ' + crRes.status + ').');
+        rJson = await crRes.json();
+        await new Promise(function(r) { setTimeout(r, 1400); });
+      } else if (!rRes.ok) {
+        throw new Error('Nelze načíst repozitář ' + cleanRepo + ' (HTTP ' + rRes.status + ').');
+      } else {
+        rJson = await rRes.json();
+        if (rJson.private) {
+          window.log('⚠ Repozitář ' + cleanRepo + ' je Private — bezplatné GitHub Pages vyžadují veřejný (Public) repozitář.', 'warn');
+        }
+      }
+
+      const branch = (rJson && rJson.default_branch) || 'main';
+      const refRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'ref' + SL + 'heads' + SL + encodeURIComponent(branch) + '?_cb=' + Date.now(), creds.token);
+      if (!refRes.ok) throw new Error('Větev ' + branch + ' ještě není připravená, zkus kliknout za vteřinu znovu.');
+      const headSha = (await refRes.json()).object.sha;
+      const comRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'commits' + SL + headSha, creds.token);
+      const baseTreeSha = (await comRes.json()).tree.sha;
+      const trRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'trees' + SL + baseTreeSha, creds.token);
+      const rootItems = trRes.ok ? ((await trRes.json()).tree || []) : [];
+
+      if (!asciiDom && !allowClear) {
+        const existingCname = rootItems.find(function(x) { return x.path === 'CNAME'; });
+        if (existingCname && existingCname.sha) {
+          const cbRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'blobs' + SL + existingCname.sha, creds.token);
+          if (cbRes.ok) {
+            const remDom = cleanDomainRaw(decodeB64Utf8Local((await cbRes.json()).content));
+            if (remDom) {
+              asciiDom = domainToAscii(remDom);
+              uniDom = domainToUnicode(remDom);
+              if (domIn && !domIn.__userTyping) domIn.value = uniDom;
+            }
+          }
+        }
+      }
+
+      markProjectAsWeb(cleanRepo, true);
+      if (uniDom) rememberDomain(cleanRepo, uniDom);
+      else if (allowClear) rememberDomain(cleanRepo, '');
+      if (typeof window.rememberProject === 'function') window.rememberProject(cleanRepo);
+      if (typeof window.populateProjectDropdown === 'function') window.populateProjectDropdown(cleanRepo);
+
+      const treeEntries = [];
+      let uploadedCount = 0;
+
+      for (let i = 0; isLt(i, textKeys.length); i++) {
+        const p = textKeys[i].replace(/^\/+/, '');
+        if (!p || p === '.github/workflows/build.yml') continue;
+        const bRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'blobs', creds.token, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: String(stagedFiles[textKeys[i]]), encoding: 'utf-8' })
+        });
+        if (!bRes.ok) throw new Error('Chyba při nahrávání souboru ' + p);
+        treeEntries.push({ path: p, mode: '100644', type: 'blob', sha: (await bRes.json()).sha });
+        uploadedCount++;
+      }
+
+      for (let i = 0; isLt(i, binKeys.length); i++) {
+        const p = binKeys[i].replace(/^\/+/, '');
+        const binItem = webBinaryFiles[binKeys[i]];
+        if (!p || !binItem || !binItem.base64) continue;
+        const bRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'blobs', creds.token, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: binItem.base64, encoding: 'base64' })
+        });
+        if (!bRes.ok) throw new Error('Chyba při nahrávání přílohy ' + p);
+        treeEntries.push({ path: p, mode: '100644', type: 'blob', sha: (await bRes.json()).sha });
+        uploadedCount++;
+      }
+
+      if (!stagedFiles || !Object.prototype.hasOwnProperty.call(stagedFiles, '.nojekyll')) {
+        treeEntries.push({ path: '.nojekyll', mode: '100644', type: 'blob', content: '' });
+      }
+
+      if (!stagedFiles || !Object.prototype.hasOwnProperty.call(stagedFiles, 'CNAME')) {
+        if (asciiDom) {
+          treeEntries.push({ path: 'CNAME', mode: '100644', type: 'blob', content: asciiDom + NL });
+        } else if (allowClear && rootItems.some(function(x) { return x.path === 'CNAME'; })) {
+          treeEntries.push({ path: 'CNAME', mode: '100644', type: 'blob', sha: null });
+        }
+      }
+
+      if (!stagedFiles || !Object.prototype.hasOwnProperty.call(stagedFiles, 'robots.txt')) {
+        const robotsItem = rootItems.find(function(x) { return x.path === 'robots.txt'; });
+        let allowManagedRobots = !robotsItem;
+        if (robotsItem) {
+          const rbRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'blobs' + SL + robotsItem.sha, creds.token);
+          if (rbRes.ok && decodeB64Utf8Local((await rbRes.json()).content).indexOf('# Managed by Stavitel Web Plugin') === 0) {
+            allowManagedRobots = true;
+          }
+        }
+        if (allowManagedRobots) {
+          const vis = getRepoVisibilityMode(cleanRepo, asciiDom);
+          treeEntries.push({ path: 'robots.txt', mode: '100644', type: 'blob', content: buildManagedRobotsTxt(vis) });
+        }
+      }
+
+      const ntRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'trees', creds.token, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ base_tree: baseTreeSha, tree: treeEntries })
+      });
+      if (!ntRes.ok) throw new Error('Nepodařilo se sestavit Git strom (HTTP ' + ntRes.status + ').');
+      const newTreeSha = (await ntRes.json()).sha;
+
+      const finalMsg = String(commitMsg || '').trim() || ('Publikace webu ' + (uniDom || cleanRepo));
+      const ncRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'commits', creds.token, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: finalMsg, tree: newTreeSha, parents: [headSha] })
+      });
+      if (!ncRes.ok) throw new Error('Nepodařilo se vytvořit Git commit (HTTP ' + ncRes.status + ').');
+      const newCommitSha = (await ncRes.json()).sha;
+
+      const upRef = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + cleanRepo + SL + 'git' + SL + 'refs' + SL + 'heads' + SL + encodeURIComponent(branch), creds.token, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sha: newCommitSha })
+      });
+      if (!upRef.ok) throw new Error('Nepodařilo se aktualizovat větev ' + branch + '.');
+
+      await ensurePagesAndDomainOnRepo(creds.owner, creds.token, cleanRepo, asciiDom, false, allowClear);
+      await syncRepoPagesInfoFromGitHub(cleanRepo, true);
+
+      Object.keys(webBinaryFiles).forEach(function(k) { delete webBinaryFiles[k]; });
+      if (domIn) domIn.__explicitlyCleared = false;
+      if (typeof window.resetFormAfterSuccess === 'function') window.resetFormAfterSuccess();
+      renderWebBinaryList();
+
+      const liveInfo = getBestLiveUrlForRepo(cleanRepo);
+      window.log('🎉 Web (' + uploadedCount + ' souborů) byl publikován na GitHub Pages (' + newCommitSha.slice(0, 7) + ') → ' + liveInfo.displayUrl, 'ok');
+      refreshWebPagesUi();
+      return true;
+    } catch (err) {
+      window.log('❌ Chyba při publikaci webu: ' + err.message, 'err');
+      return false;
+    }
+  }
+
+  // --- Přehled všech webů a správa souborů v repozitáři ---
+  window.openStavitelWebPortfolioModal = async function() {
+    const creds = getCreds();
+    if (!creds.owner || !creds.token) { alert('Nejprve vyplň GitHub jméno a token.'); return; }
+    const old = document.getElementById('stavitelWebPortfolioModal');
+    if (old) old.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'stavitelWebPortfolioModal';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483646;background:rgba(2,6,23,0.82);display:flex;align-items:center;justify-content:center;padding:14px;font-family:system-ui,-apple-system,sans-serif;';
+    overlay.innerHTML = [
+      LT + 'div style="background:#0f172a;color:#f8fafc;border:1px solid #1e293b;border-radius:14px;width:min(920px,100%);max-height:90vh;display:flex;flex-direction:column;padding:18px;gap:12px;box-shadow:0 25px 50px -12px rgba(0,0,0,0.65);"' + GT,
+        LT + 'div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"' + GT,
+          LT + 'div style="font-size:16px;font-weight:700;color:#5eead4;"' + GT + '🗂️ Přehled mých webů & klientských subdomén (*.' + BASE_PREVIEW_DOMAIN + ')' + LT + SL + 'div' + GT,
+          LT + 'button type="button" id="btnCloseWebPortfolio" style="background:#334155;color:#f8fafc;border:none;border-radius:8px;padding:7px 13px;font-weight:600;cursor:pointer;"' + GT + '✖ Zavřít' + LT + SL + 'button' + GT,
+        LT + SL + 'div' + GT,
+        LT + 'div id="webPortfolioBody" style="overflow-y:auto;max-height:62vh;display:flex;flex-direction:column;gap:8px;font-size:13px;"' + GT + '⏳ Načítám tvé webové repozitáře z GitHubu...' + LT + SL + 'div' + GT,
+        LT + 'div style="background:rgba(20,184,166,0.09);border:1px solid rgba(45,212,191,0.28);border-radius:10px;padding:10px 12px;font-size:12px;color:#cbd5e1;line-height:1.45;"' + GT,
+          LT + 'strong style="color:#5eead4;"' + GT + '💡 Tip pro klientské subdomény xxx.' + BASE_PREVIEW_DOMAIN + ' u FORPSI:' + LT + SL + 'strong' + GT + ' Pro konkrétní subdoménu přidej u FORPSI záznam ' + LT + 'code' + GT + 'CNAME' + LT + SL + 'code' + GT + ' (Hostname: ' + LT + 'code' + GT + 'klient' + LT + SL + 'code' + GT + ', Hodnota: ' + LT + 'code' + GT + escHtml(creds.owner) + '.github.io' + LT + SL + 'code' + GT + '). Pokud ověříš doménu ' + LT + 'code' + GT + 'xn--mare-j6a.eu' + LT + SL + 'code' + GT + ' na ' + LT + 'code' + GT + 'github.com/settings/pages' + LT + SL + 'code' + GT + ', můžeš u FORPSI nastavit jediný hvězdičkový ' + LT + 'code' + GT + 'CNAME *' + LT + SL + 'code' + GT + ' na ' + LT + 'code' + GT + escHtml(creds.owner) + '.github.io' + LT + SL + 'code' + GT + ' a nové weby zakládat bez dotyku DNS.',
+        LT + SL + 'div' + GT,
+      LT + SL + 'div' + GT
+    ].join('');
+    document.body.appendChild(overlay);
+    document.getElementById('btnCloseWebPortfolio').onclick = function() { overlay.remove(); };
+
+    const bodyEl = document.getElementById('webPortfolioBody');
+    try {
+      const rRes = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'user' + SL + 'repos?per_page=100&sort=updated&_cb=' + Date.now(), creds.token);
+      const allRepos = rRes.ok ? (await rRes.json()) : [];
+      const webSet = getWebProjectsSet();
+      const jsSet = loadJsonSet(JS_PROJ_KEY);
+      const winSet = loadJsonSet(WIN_PROJ_KEY);
+      const candidates = allRepos.filter(function(r) {
+        if (!r || !r.name || isSystemRepo(r.name)) return false;
+        if (webSet.has(r.name)) return true;
+        if (r.has_pages && !jsSet.has(r.name) && !winSet.has(r.name)) return true;
+        return false;
+      });
+
+      if (candidates.length === 0) {
+        bodyEl.innerHTML = LT + 'div style="padding:14px;color:#94a3b8;"' + GT + 'Zatím nebyl nalezen žádný webový repozitář.' + LT + SL + 'div' + GT;
+        return;
+      }
+
+      const cardsHtml = [];
+      for (let i = 0; isLt(i, candidates.length); i++) {
+        const rp = candidates[i];
+        const pInfo = await syncRepoPagesInfoFromGitHub(rp.name, true);
+        const live = getBestLiveUrlForRepo(rp.name);
+        const httpsLabel = (pInfo && pInfo.https_enforced) ? '🔒 HTTPS aktivní' : ((pInfo && pInfo.notEnabled) ? '⚪ Pages vypnuté' : '⏳ HTTPS čeká');
+        const domBadge = live.unicodeDomain ? ('  →  ' + LT + 'span style="color:#2dd4bf;"' + GT + escHtml(live.unicodeDomain) + LT + SL + 'span' + GT) : '';
+        const punyBadge = (live.asciiDomain && live.asciiDomain !== live.unicodeDomain) ? (' • Punycode: ' + escHtml(live.asciiDomain)) : '';
+        cardsHtml.push([
+          LT + 'div style="background:#020617;border:1px solid #1e293b;border-radius:10px;padding:11px 13px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;"' + GT,
+            LT + 'div style="display:flex;flex-direction:column;gap:3px;"' + GT,
+              LT + 'div style="font-weight:700;color:#f8fafc;"' + GT + '🌐 ' + escHtml(rp.name) + domBadge + LT + SL + 'div' + GT,
+              LT + 'div style="font-size:11.5px;color:#94a3b8;"' + GT + escHtml(live.displayUrl) + punyBadge + ' • ' + httpsLabel + LT + SL + 'div' + GT,
+            LT + SL + 'div' + GT,
+            LT + 'div style="display:flex;gap:6px;flex-wrap:wrap;"' + GT,
+              LT + 'button type="button" data-pick-web="' + escHtml(rp.name) + '" style="background:#0d9488;color:#fff;border:none;border-radius:7px;padding:6px 10px;font-size:12px;font-weight:600;cursor:pointer;"' + GT + '🎯 Vybrat' + LT + SL + 'button' + GT,
+              LT + 'button type="button" data-open-web="' + escHtml(live.openUrl) + '" style="background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:7px;padding:6px 10px;font-size:12px;cursor:pointer;"' + GT + '🌐 Otevřít' + LT + SL + 'button' + GT,
+              LT + 'button type="button" data-copy-web="' + escHtml(live.displayUrl) + '" style="background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:7px;padding:6px 10px;font-size:12px;cursor:pointer;"' + GT + '📋 URL' + LT + SL + 'button' + GT,
+              LT + 'button type="button" data-files-web="' + escHtml(rp.name) + '" style="background:#1e293b;color:#99f6e4;border:1px solid rgba(45,212,191,0.35);border-radius:7px;padding:6px 10px;font-size:12px;cursor:pointer;"' + GT + '📁 Soubory' + LT + SL + 'button' + GT,
+            LT + SL + 'div' + GT,
+            LT + 'div id="webRepoFiles_' + escHtml(rp.name) + '" style="display:none;width:100%;margin-top:6px;padding-top:8px;border-top:1px solid #1e293b;font-size:12px;"' + GT + LT + SL + 'div' + GT,
+          LT + SL + 'div' + GT
+        ].join(''));
+      }
+      bodyEl.innerHTML = cardsHtml.join('');
+
+      bodyEl.querySelectorAll('[data-pick-web]').forEach(function(b) {
+        b.onclick = function() {
+          const rName = b.getAttribute('data-pick-web');
+          const sel = document.getElementById('projectSelect');
+          if (sel && rName) {
+            sel.value = rName;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+            window.selectBuildMode('web_pages');
+          }
+          overlay.remove();
+        };
+      });
+      bodyEl.querySelectorAll('[data-open-web]').forEach(function(b) {
+        b.onclick = function() {
+          const u = b.getAttribute('data-open-web');
+          if (u) window.open(u, '_blank', 'noopener');
+        };
+      });
+      bodyEl.querySelectorAll('[data-copy-web]').forEach(function(b) {
+        b.onclick = async function() {
+          const u = b.getAttribute('data-copy-web') || '';
+          try { await navigator.clipboard.writeText(u); b.textContent = '✅ Zkopírováno'; setTimeout(function() { b.textContent = '📋 URL'; }, 1200); } catch (_) {}
+        };
+      });
+      bodyEl.querySelectorAll('[data-files-web]').forEach(function(b) {
+        b.onclick = async function() {
+          const rName = b.getAttribute('data-files-web');
+          const panel = document.getElementById('webRepoFiles_' + rName);
+          if (!panel) return;
+          if (panel.style.display === 'block') { panel.style.display = 'none'; return; }
+          panel.style.display = 'block';
+          panel.textContent = '⏳ Načítám seznam souborů...';
+          try {
+            const rr = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + rName + '?_cb=' + Date.now(), creds.token);
+            const br = (await rr.json()).default_branch || 'main';
+            const tr = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + rName + SL + 'git' + SL + 'trees' + SL + encodeURIComponent(br) + '?recursive=1&_cb=' + Date.now(), creds.token);
+            const blobs = ((await tr.json()).tree || []).filter(function(x) { return x.type === 'blob'; });
+            panel.innerHTML = blobs.map(function(f) {
+              const isProt = (f.path === 'CNAME' || f.path === '.nojekyll');
+              const actionHtml = isProt
+                ? (LT + 'span style="color:#5eead4;font-size:11px;"' + GT + 'chráněno' + LT + SL + 'span' + GT)
+                : (LT + 'button type="button" data-rm-file="' + escHtml(f.path) + '" data-rm-sha="' + escHtml(f.sha) + '" style="background:rgba(239,68,68,0.18);color:#fca5a5;border:1px solid rgba(248,113,113,0.35);border-radius:5px;padding:1px 7px;font-size:11px;cursor:pointer;"' + GT + '🗑️ Smazat' + LT + SL + 'button' + GT);
+              return [
+                LT + 'div style="display:flex;justify-content:space-between;align-items:center;padding:3px 6px;border-bottom:1px solid rgba(51,65,85,0.4);"' + GT,
+                  LT + 'span style="color:#cbd5e1;"' + GT + escHtml(f.path) + ' (' + (f.size || 0) + ' B)' + LT + SL + 'span' + GT,
+                  actionHtml,
+                LT + SL + 'div' + GT
+              ].join('');
+            }).join('');
+            panel.querySelectorAll('[data-rm-file]').forEach(function(delBtn) {
+              delBtn.onclick = async function() {
+                const fp = delBtn.getAttribute('data-rm-file');
+                const fsha = delBtn.getAttribute('data-rm-sha');
+                if (!fp || !confirm('Opravdu smazat soubor ' + fp + ' z webu ' + rName + '?')) return;
+                delBtn.disabled = true;
+                const encPath = fp.split(SL).map(encodeURIComponent).join(SL);
+                const dr = await ghFetch('https:' + SL + SL + 'api.github.com' + SL + 'repos' + SL + creds.owner + SL + rName + SL + 'contents' + SL + encPath, creds.token, {
+                  method: 'DELETE',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ message: 'Remove ' + fp + ' [skip ci]', sha: fsha, branch: br })
+                });
+                if (dr.ok) delBtn.parentElement.remove();
+                else { alert('Smazání selhalo (HTTP ' + dr.status + ').'); delBtn.disabled = false; }
+              };
+            });
+          } catch (e) {
+            panel.textContent = 'Chyba načítání souborů: ' + e.message;
+          }
+        };
+      });
+    } catch (err) {
+      bodyEl.textContent = 'Chyba při načítání webů: ' + err.message;
+    }
+  };
+
+  // --- Montáž 6. karty v Kroku 2 a tlačítek v Kroku 3 ---
+  function mountWebPagesModeCard() {
+    const cmSel = document.getElementById('cmPublishMode');
+    if (cmSel && !Array.from(cmSel.options).some(function(o) { return o.value === 'web_pages'; })) {
+      const opt = document.createElement('option');
+      opt.value = 'web_pages';
+      opt.textContent = 'Web / GitHub Pages (statický web + vlastní doména)';
+      cmSel.appendChild(opt);
+    }
+
+    const pubCard = document.getElementById('modeCard_publish');
+    const grid = document.querySelector('.mode-grid') || (pubCard ? pubCard.parentElement : null);
+    if (!grid) return;
+
+    let card = document.getElementById('modeCard_web_pages');
+    if (!card) {
+      card = document.createElement('div');
+      card.id = 'modeCard_web_pages';
+      card.className = 'mode-card';
+      card.setAttribute('onclick', "selectBuildMode('web_pages')");
+      grid.appendChild(card);
+    }
+
+    if (!document.getElementById('webPagesTogglesBox')) {
+      card.innerHTML = [
+        LT + 'div class="mode-card-title"' + GT,
+          LT + 'span' + GT + '🌐 Web / GitHub Pages (weby & klientské subdomény *.' + BASE_PREVIEW_DOMAIN + ')' + LT + SL + 'span' + GT,
+          LT + 'span class="mode-check" id="modeCheck_web_pages"' + GT + 'Vybrat' + LT + SL + 'span' + GT,
+        LT + SL + 'div' + GT,
+        LT + 'div class="mode-card-desc"' + GT,
+          'Publikuje čistý web (' + LT + 'code' + GT + 'index.html' + LT + SL + 'code' + GT + ', CSS, JS, obrázky, ' + LT + 'code' + GT + 'app-ads.txt' + LT + SL + 'code' + GT + ') přímo na GitHub Pages ' + LT + 'strong' + GT + 'bez kompilovacího build.yml' + LT + SL + 'strong' + GT + ', automaticky překládá háčky v doméně na Punycode (' + LT + 'code' + GT + 'CNAME' + LT + SL + 'code' + GT + ') a hlídá DNS + HTTPS.',
+        LT + SL + 'div' + GT
+      ].join(NL);
+
+      const box = document.createElement('div');
+      box.id = 'webPagesTogglesBox';
+      box.style.cssText = 'margin-top:10px;padding-top:10px;border-top:1px solid rgba(148,163,184,0.22);display:none;flex-direction:column;gap:8px;width:100%;box-sizing:border-box;';
+      box.addEventListener('click', function(e) { e.stopPropagation(); });
+
+      const domRow = document.createElement('div');
+      domRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;width:100%;';
+
+      const domInput = document.createElement('input');
+      domInput.id = 'webCustomDomainInput';
+      domInput.type = 'text';
+      domInput.placeholder = 'Doména webu (např. ' + BASE_PREVIEW_DOMAIN + ', klient.' + BASE_PREVIEW_DOMAIN + ' nebo firma.cz)';
+      domInput.style.cssText = 'flex:1 1 220px;min-width:0;padding:7px 10px;border-radius:8px;border:1px solid rgba(45,212,191,0.45);background:rgba(2,6,23,0.75);color:#f8fafc;font-size:12.5px;';
+      const initRepo = getEffectiveRepoName();
+      domInput.value = getRememberedDomain(initRepo);
+      domInput.addEventListener('focus', function() { domInput.__userTyping = true; });
+      domInput.addEventListener('blur', function() { domInput.__userTyping = false; });
+      domInput.addEventListener('input', function() {
+        domInput.__explicitlyCleared = (String(domInput.value || '').trim() === '');
+        const r = getEffectiveRepoName();
+        if (r) rememberDomain(r, domInput.value);
+        refreshWebPagesUi();
+        if (typeof window.evaluateStavitelPreflight === 'function') window.evaluateStavitelPreflight();
+      });
+
+      const btnAddSub = document.createElement('button');
+      btnAddSub.type = 'button';
+      btnAddSub.textContent = '+ .' + BASE_PREVIEW_DOMAIN;
+      btnAddSub.style.cssText = 'padding:7px 10px;border-radius:8px;border:1px solid rgba(45,212,191,0.55);background:rgba(20,184,166,0.22);color:#ccfbf1;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;';
+      btnAddSub.onclick = function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        let cur = cleanDomainRaw(domInput.value);
+        const r = getEffectiveRepoName();
+        if (!cur) {
+          if (r === 'mares-eu') {
+            cur = BASE_PREVIEW_DOMAIN;
+          } else if (r) {
+            const slug = r.toLowerCase().replace(/^web[-_]+|[-_]+web$/g, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'klient';
+            cur = slug + '.' + BASE_PREVIEW_DOMAIN;
+          } else {
+            cur = 'klient.' + BASE_PREVIEW_DOMAIN;
+          }
+        } else if (!cur.endsWith('.' + BASE_PREVIEW_DOMAIN) && !cur.endsWith('.xn--mare-j6a.eu') && cur !== BASE_PREVIEW_DOMAIN && cur !== 'xn--mare-j6a.eu') {
+          cur = cur.split('.')[0] + '.' + BASE_PREVIEW_DOMAIN;
+        }
+        domInput.value = domainToUnicode(cur);
+        domInput.__explicitlyCleared = false;
+        if (r) {
+          rememberDomain(r, domInput.value);
+          if (isClientPreviewSubdomain(domainToAscii(domInput.value))) setRepoVisibilityMode(r, 'noindex');
+        }
+        refreshWebPagesUi();
+      };
+
+      const btnClearDom = document.createElement('button');
+      btnClearDom.type = 'button';
+      btnClearDom.title = 'Bez vlastní domény (použít github.io)';
+      btnClearDom.textContent = '✖ github.io';
+      btnClearDom.style.cssText = 'padding:7px 9px;border-radius:8px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.65);color:#cbd5e1;font-size:11.5px;cursor:pointer;white-space:nowrap;';
+      btnClearDom.onclick = function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        domInput.value = '';
+        domInput.__explicitlyCleared = true;
+        const r = getEffectiveRepoName();
+        if (r) rememberDomain(r, '');
+        refreshWebPagesUi();
+      };
+
+      domRow.appendChild(domInput);
+      domRow.appendChild(btnAddSub);
+      domRow.appendChild(btnClearDom);
+      box.appendChild(domRow);
+
+      const punyLine = document.createElement('div');
+      punyLine.id = 'webPunycodePreviewLine';
+      punyLine.style.cssText = 'font-size:11.5px;font-weight:600;line-height:1.35;padding:2px 2px;';
+      box.appendChild(punyLine);
+
+      const visRow = document.createElement('div');
+      visRow.id = 'webVisRow';
+      [['btnWebVisNoindex', 'noindex'], ['btnWebVisPublic', 'public']].forEach(function(pair) {
+        const b = document.createElement('button');
+        b.id = pair[0];
+        b.type = 'button';
+        b.onclick = function(ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          setRepoVisibilityMode(getEffectiveRepoName(), pair[1]);
+          refreshWebPagesUi();
+        };
+        visRow.appendChild(b);
+      });
+      box.appendChild(visRow);
+
+      const actRow = document.createElement('div');
+      actRow.id = 'webQuickActionsRow';
+
+      const btnVerify = document.createElement('button');
+      btnVerify.id = 'btnWebVerifyDnsHttps';
+      btnVerify.type = 'button';
+      btnVerify.textContent = '🔒 Ověřit DNS, uložit doménu & HTTPS';
+      btnVerify.style.cssText = 'background:rgba(20,184,166,0.22);border:1px solid rgba(45,212,191,0.55);color:#ccfbf1;';
+      btnVerify.onclick = function(ev) { ev.preventDefault(); ev.stopPropagation(); verifyDnsAndEnableHttpsForActiveRepo(); };
+
+      const btnCopyUrl = document.createElement('button');
+      btnCopyUrl.type = 'button';
+      btnCopyUrl.textContent = '📋 Kopírovat URL webu';
+      btnCopyUrl.style.cssText = 'background:rgba(15,23,42,0.7);border:1px solid rgba(148,163,184,0.35);color:#e2e8f0;';
+      btnCopyUrl.onclick = async function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const info = getBestLiveUrlForRepo(getEffectiveRepoName());
+        if (!info.displayUrl) return;
+        try {
+          await navigator.clipboard.writeText(info.displayUrl);
+          btnCopyUrl.textContent = '✅ Zkopírováno: ' + (info.unicodeDomain || 'URL');
+          setTimeout(function() { btnCopyUrl.textContent = '📋 Kopírovat URL webu'; }, 1400);
+        } catch (_) {}
+      };
+
+      const fileInput = document.createElement('input');
+      fileInput.id = 'webAssetFilesInput';
+      fileInput.type = 'file';
+      fileInput.multiple = true;
+      fileInput.style.display = 'none';
+      fileInput.addEventListener('change', async function() {
+        const files = Array.from(fileInput.files || []);
+        if (!files.length) return;
+        const rootNames = /^(favicon\.(ico|png|svg)|apple-touch-icon\.png|robots\.txt|sitemap\.xml|app-ads\.txt|ads\.txt|manifest\.json|site\.webmanifest|CNAME)$/i;
+        const textExts = /\.(html?|css|js|mjs|json|txt|xml|svg|md|webmanifest|csv)$/i;
+        let addedTxt = 0;
+        let addedBin = 0;
+        for (let i = 0; isLt(i, files.length); i++) {
+          const f = files[i];
+          const cleanName = String(f.name || '').replace(/[^A-Za-z0-9._-]+/g, '-');
+          const forceRoot = (getAssetTargetFolder() === 'root') || rootNames.test(cleanName) || /\.html?$/i.test(cleanName);
+          const targetPath = forceRoot ? cleanName : ('assets' + SL + cleanName);
+          if (textExts.test(cleanName)) {
+            const txt = await f.text();
+            if (typeof stagedFiles !== 'undefined' && stagedFiles) {
+              stagedFiles[targetPath] = txt;
+              addedTxt++;
+            }
+          } else {
+            const buf = await f.arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            webBinaryFiles[targetPath] = { base64: uint8ToBase64(bytes), bytes: bytes, size: bytes.length, name: cleanName };
+            addedBin++;
+          }
+        }
+        fileInput.value = '';
+        if (addedTxt && typeof window.renderFileList === 'function') window.renderFileList();
+        renderWebBinaryList();
+        if (typeof window.evaluateStavitelPreflight === 'function') window.evaluateStavitelPreflight();
+        window.log('📎 Přidány podklady webu z PC: ' + addedBin + ' binárních příloh + ' + addedTxt + ' textových souborů.', 'ok');
+      });
+
+      const btnUploadAssets = document.createElement('button');
+      btnUploadAssets.type = 'button';
+      btnUploadAssets.textContent = '🖼️ Nahrát obrázky / soubory';
+      btnUploadAssets.style.cssText = 'background:rgba(56,189,248,0.16);border:1px solid rgba(56,189,248,0.45);color:#e0f2fe;';
+      btnUploadAssets.onclick = function(ev) { ev.preventDefault(); ev.stopPropagation(); fileInput.click(); };
+
+      const btnDirToggle = document.createElement('button');
+      btnDirToggle.id = 'btnWebAssetTargetDir';
+      btnDirToggle.type = 'button';
+      btnDirToggle.style.cssText = 'background:rgba(15,23,42,0.7);border:1px solid rgba(148,163,184,0.3);color:#cbd5e1;';
+      btnDirToggle.onclick = function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setAssetTargetFolder(getAssetTargetFolder() === 'assets' ? 'root' : 'assets');
+        refreshWebPagesUi();
+      };
+
+      actRow.appendChild(btnVerify);
+      actRow.appendChild(btnCopyUrl);
+      actRow.appendChild(btnUploadAssets);
+      actRow.appendChild(btnDirToggle);
+      box.appendChild(fileInput);
+      box.appendChild(actRow);
+
+      const binBox = document.createElement('div');
+      binBox.id = 'webBinaryListBox';
+      binBox.style.cssText = 'display:none;flex-direction:column;gap:5px;padding-top:4px;';
+      box.appendChild(binBox);
+
+      card.appendChild(box);
+    }
+  }
+
+  function mountStep3WebButtons() {
+    const jsBtn = document.getElementById('btnDownloadLatestJsLeft');
+    const exeBtn = document.getElementById('btnDownloadLatestExeLeft');
+    const aabBtn = document.getElementById('btnDownloadLatestAabLeft');
+    const anchor = jsBtn || exeBtn || aabBtn;
+    const container = anchor ? anchor.parentElement : document.querySelector('.tools-buttons');
+    if (!container) return;
+
+    let btnOpen = document.getElementById('btnOpenLiveWebLeft');
+    if (!btnOpen) {
+      btnOpen = document.createElement('button');
+      btnOpen.id = 'btnOpenLiveWebLeft';
+      btnOpen.type = 'button';
+      btnOpen.className = 'btn-secondary';
+      if (anchor && anchor.nextSibling) container.insertBefore(btnOpen, anchor.nextSibling);
+      else container.appendChild(btnOpen);
+    }
+    btnOpen.style.cssText = 'flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:4px;background:rgba(20,184,166,0.17);border:1px solid rgba(45,212,191,0.58);color:#ccfbf1;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;';
+    btnOpen.onclick = function() {
+      const repo = getSelectedRepoClean();
+      if (!repo) { alert('Nejprve v Kroku 1 vyber webový projekt.'); return; }
+      const info = getBestLiveUrlForRepo(repo);
+      if (info.openUrl) window.open(info.openUrl, '_blank', 'noopener');
+    };
+
+    let btnPort = document.getElementById('btnOpenWebPortfolioLeft');
+    if (!btnPort) {
+      btnPort = document.createElement('button');
+      btnPort.id = 'btnOpenWebPortfolioLeft';
+      btnPort.type = 'button';
+      btnPort.className = 'btn-secondary';
+      if (btnOpen.nextSibling) container.insertBefore(btnPort, btnOpen.nextSibling);
+      else container.appendChild(btnPort);
+    }
+    btnPort.style.cssText = 'flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:4px;background:rgba(15,118,110,0.18);border:1px solid rgba(45,212,191,0.42);color:#99f6e4;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;';
+    btnPort.textContent = '🗂️ Přehled mých webů & subdomén (*.' + BASE_PREVIEW_DOMAIN + ')';
+    btnPort.onclick = function() { window.openStavitelWebPortfolioModal(); };
+
+    updateStep3WebBtnLabels();
+  }
+
+  // --- Napojení na funkce Stavitele bez zásahu do 14 existujících modulů ---
+  const origSelectBuildMode = window.selectBuildMode;
+  window.selectBuildMode = function(mode) {
+    mountWebPagesModeCard();
+    const prevMode = getCurrentMode();
+    if (mode === 'android_only' || mode === 'build_only' || mode === 'publish') {
+      localStorage.setItem(LAST_MOB_MODE_KEY, mode);
+    }
+    if (prevMode === 'web_pages' && mode !== 'web_pages') {
+      const btnAll = document.getElementById('btnAll');
+      if (btnAll && String(btnAll.textContent || '').indexOf('🌐') === 0) {
+        btnAll.textContent = '🚀 Uložit na disk A odeslat na GitHub (spustí vybraný režim)';
+      }
+    }
+    if (typeof origSelectBuildMode === 'function') {
+      origSelectBuildMode.apply(this, arguments);
+    }
+    const cmSel = document.getElementById('cmPublishMode');
+    if (cmSel) cmSel.value = mode;
+    localStorage.setItem('stavitel_cm_publish_mode', mode);
+    if (mode === 'web_pages') {
+      ['android_only', 'build_only', 'publish', 'windows_exe', 'js_bundle'].forEach(function(m) {
+        const c = document.getElementById('modeCard_' + m);
+        const ch = document.getElementById('modeCheck_' + m);
+        if (c) c.classList.remove('active', 'active-publish', 'active-win', 'active-js');
+        if (ch) ch.textContent = 'Vybrat';
+      });
+      ['selectiveStoreTogglesBox', 'winPackageTogglesBox', 'jsBundleTogglesBox'].forEach(function(id) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+      });
+    }
+    refreshWebPagesUi();
+    if (typeof window.evaluateStavitelPreflight === 'function') window.evaluateStavitelPreflight();
+  };
+
+  const origUploadToGitHub = window.uploadToGitHub;
+  window.uploadToGitHub = async function(repoName, commitMsg, allowEmptyStaged) {
+    if (getCurrentMode() === 'web_pages') {
+      return await uploadWebPagesToGitHub(repoName, commitMsg, allowEmptyStaged);
+    }
+    return await origUploadToGitHub.apply(this, arguments);
+  };
+
+  const origEnsureFilesReady = window.ensureFilesReady;
+  window.ensureFilesReady = function() {
+    if (getCurrentMode() === 'web_pages' && Object.keys(webBinaryFiles).length !== 0) {
+      return true;
+    }
+    return typeof origEnsureFilesReady === 'function' ? origEnsureFilesReady.apply(this, arguments) : true;
+  };
+
+  const origWriteFilesToDisk = window.writeFilesToDisk;
+  window.writeFilesToDisk = async function(repoName, customFilesMap) {
+    const hasText = (typeof stagedFiles !== 'undefined' && stagedFiles && Object.keys(stagedFiles).length !== 0) || (customFilesMap && Object.keys(customFilesMap).length !== 0);
+    let res = true;
+    if (hasText && typeof origWriteFilesToDisk === 'function') {
+      res = await origWriteFilesToDisk.apply(this, arguments);
+    }
+    const binKeys = Object.keys(webBinaryFiles);
+    if (getCurrentMode() === 'web_pages' && binKeys.length !== 0 && repoName) {
+      try {
+        const rootH = (typeof cachedRootDirHandle !== 'undefined' && cachedRootDirHandle) || (typeof window.getSavedRootHandle === 'function' ? await window.getSavedRootHandle() : null);
+        if (rootH) {
+          const projDir = await rootH.getDirectoryHandle(repoName, { create: true });
+          for (let i = 0; isLt(i, binKeys.length); i++) {
+            const rel = binKeys[i].replace(/^\/+/, '');
+            const parts = rel.split(SL).filter(Boolean);
+            let curDir = projDir;
+            for (let j = 0; isLt(j, parts.length - 1); j++) {
+              curDir = await curDir.getDirectoryHandle(parts[j], { create: true });
+            }
+            const fh = await curDir.getFileHandle(parts[parts.length - 1], { create: true });
+            const wr = await fh.createWritable();
+            await wr.write(webBinaryFiles[binKeys[i]].bytes);
+            await wr.close();
+          }
+        }
+      } catch (e) {
+        if (typeof window.log === 'function') window.log('⚠ Zápis binárních příloh na disk přeskočen: ' + e.message, 'warn');
+      }
+    }
+    return res;
+  };
+
+  const origDownloadZip = window.downloadZip;
+  window.downloadZip = async function() {
+    if (getCurrentMode() === 'web_pages') {
+      const textKeys = (typeof stagedFiles !== 'undefined' && stagedFiles) ? Object.keys(stagedFiles) : [];
+      const binKeys = Object.keys(webBinaryFiles);
+      if (textKeys.length === 0 && binKeys.length === 0) {
+        if (getSelectedRepoClean() && typeof window.downloadRepoFromGitHubAsZip === 'function') {
+          return await window.downloadRepoFromGitHubAsZip();
+        }
+      } else if (binKeys.length !== 0 && typeof JSZip !== 'undefined') {
+        const zip = new JSZip();
+        textKeys.forEach(function(k) { zip.file(k, stagedFiles[k]); });
+        binKeys.forEach(function(k) { zip.file(k, webBinaryFiles[k].base64, { base64: true }); });
+        const blob = await zip.generateAsync({ type: 'blob' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = (getEffectiveRepoName() || 'web-projekt') + '.zip';
+        a.click();
+        setTimeout(function() { URL.revokeObjectURL(a.href); }, 4000);
+        return;
+      }
+    }
+    if (typeof origDownloadZip === 'function') return await origDownloadZip.apply(this, arguments);
+  };
+
+  const origClearFiles = window.clearFiles;
+  window.clearFiles = function() {
+    Object.keys(webBinaryFiles).forEach(function(k) { delete webBinaryFiles[k]; });
+    renderWebBinaryList();
+    if (typeof origClearFiles === 'function') return origClearFiles.apply(this, arguments);
+  };
+
+  const origDetectProject = window.detectProjectFromFiles;
+  window.detectProjectFromFiles = function(filesMap) {
+    const baseDet = typeof origDetectProject === 'function' ? origDetectProject.apply(this, arguments) : { appName: null, pkgSegment: null };
+    if (baseDet && (baseDet.appName || baseDet.pkgSegment)) return baseDet;
+    if (filesMap && typeof filesMap === 'object') {
+      const reTag = /STAVITEL_WEB_PROJECT:\s*([A-Za-z0-9_.-]+)/i;
+      const keys = Object.keys(filesMap);
+      for (let i = 0; isLt(i, keys.length); i++) {
+        const val = filesMap[keys[i]];
+        if (typeof val !== 'string') continue;
+        const m = val.match(reTag);
+        if (m && m[1]) return { appName: m[1].trim(), pkgSegment: m[1].trim() };
+      }
+    }
+    return baseDet;
+  };
+
+  const origEvaluatePreflight = window.evaluateStavitelPreflight;
+  window.evaluateStavitelPreflight = function(customMap) {
+    if (getCurrentMode() !== 'web_pages') {
+      return typeof origEvaluatePreflight === 'function' ? origEvaluatePreflight.apply(this, arguments) : null;
+    }
+    const map = customMap || ((typeof stagedFiles !== 'undefined' && stagedFiles) ? stagedFiles : {});
+    const paths = Object.keys(map);
+    const binPaths = Object.keys(webBinaryFiles);
+    const errors = [];
+    const warnings = [];
+
+    if (window.__stavitelUnclosedPasteMsg) errors.push(window.__stavitelUnclosedPasteMsg);
+    if (Array.isArray(window.__stavitelTruncatedFiles) && window.__stavitelTruncatedFiles.length !== 0) {
+      window.__stavitelTruncatedFiles = window.__stavitelTruncatedFiles.filter(function(p) { return !(p in map); });
+      window.__stavitelTruncatedFiles.forEach(function(p) {
+        errors.push('Soubor ' + DQ + p + DQ + ' nebyl ukončen značkou END_FILE (uříznutý výpis) a chybí v paměti.');
+      });
+    }
+
+    const activeRepo = getEffectiveRepoName();
+    if (activeRepo && isSystemRepo(activeRepo)) {
+      errors.push('Systémový repozitář ' + activeRepo + ' nelze použít jako cílový web.');
+    }
+
+    const domIn = document.getElementById('webCustomDomainInput');
+    const rawDom = domIn ? String(domIn.value || '').trim() : '';
+    const asciiDom = domainToAscii(rawDom);
+    if (rawDom && !isValidAsciiDomain(asciiDom)) {
+      errors.push('Zadaná doména ' + DQ + rawDom + DQ + ' nemá platný tvar.');
+    }
+
+    if (paths.length === 0 && binPaths.length === 0 && errors.length === 0) {
+      const boxEmpty = document.getElementById('preflightReportBox');
+      if (boxEmpty) { boxEmpty.classList.add('hidden'); boxEmpty.innerHTML = ''; }
+      return { empty: true, fileCount: 0, isVariant2: false, errors: [], warnings: [] };
+    }
+
+    const reHtmlOpen = new RegExp(LT + 'html[\\s' + GT + ']', 'i');
+    const reHtmlClose = new RegExp(LT + SL + 'html\\s*' + GT, 'i');
+    const reViewport = new RegExp(LT + 'meta[^' + GT + ']*viewport', 'i');
+    const reHttpAsset = new RegExp('(?:src|href)\\s*=\\s*[' + DQ + SQ + ']http:' + SL + SL + '(?!localhost|127\\.0\\.0\\.1)', 'i');
+
+    paths.forEach(function(p) {
+      if (p === 'settings.gradle.kts' || p === 'composeApp/build.gradle.kts') {
+        errors.push('V paměti je KMP soubor (' + p + '), ale v Kroku 2 je vybraný režim Web / GitHub Pages.');
+      }
+      if (/\.html?$/i.test(p)) {
+        const c = String(map[p] || '');
+        if (reHtmlOpen.test(c) && !reHtmlClose.test(c)) {
+          errors.push('HTML soubor ' + DQ + p + DQ + ' nemá uzavírací značku ' + LT + SL + 'html' + GT + ' (pravděpodobně uříznutý kód).');
+        }
+        if (p === 'index.html' && !reViewport.test(c)) {
+          warnings.push('V index.html chybí meta viewport pro správné zobrazení na mobilu.');
+        }
+        if (reHttpAsset.test(c)) {
+          warnings.push('Soubor ' + DQ + p + DQ + ' načítá nezabezpečený http:' + SL + SL + ' zdroj, který by prohlížeč na HTTPS zablokoval.');
+        }
+      }
+    });
+
+    let box = document.getElementById('preflightReportBox');
+    if (!box) {
+      const fl = document.getElementById('fileList');
+      if (fl && fl.parentElement) {
+        box = document.createElement('div');
+        box.id = 'preflightReportBox';
+        fl.parentElement.insertBefore(box, fl.nextSibling);
+      }
+    }
+    if (box) {
+      box.classList.remove('hidden');
+      const items = [];
+      errors.forEach(function(e) { items.push(LT + 'div style="color:#fecaca;"' + GT + '❌ ' + escHtml(e) + LT + SL + 'div' + GT); });
+      warnings.forEach(function(w) { items.push(LT + 'div style="color:#fde68a;"' + GT + '⚠️ ' + escHtml(w) + LT + SL + 'div' + GT); });
+      if (errors.length === 0 && warnings.length === 0) {
+        const domNote = asciiDom ? (' • doména: ' + escHtml(domainToUnicode(rawDom)) + ' (' + escHtml(asciiDom) + ')') : '';
+        items.push(LT + 'div style="color:#99f6e4;font-weight:600;"' + GT + '✅ Předletová kontrola webu OK (' + paths.length + ' textových souborů + ' + binPaths.length + ' příloh' + domNote + ')' + LT + SL + 'div' + GT);
+      }
+      const bColor = errors.length ? 'rgba(239,68,68,0.5)' : (warnings.length ? 'rgba(245,158,11,0.45)' : 'rgba(20,184,166,0.45)');
+      box.style.cssText = 'margin-top:8px;padding:9px 12px;border-radius:9px;background:rgba(15,23,42,0.75);border:1px solid ' + bColor + ';font-size:12.5px;display:flex;flex-direction:column;gap:4px;';
+      box.innerHTML = items.join('');
+    }
+    return { empty: false, fileCount: paths.length + binPaths.length, isVariant2: false, errors: errors, warnings: warnings };
+  };
+
+  const origDiagnose = window.diagnoseLatestBuildError;
+  window.diagnoseLatestBuildError = async function() {
+    const repo = getSelectedRepoClean();
+    if (getCurrentMode() === 'web_pages' || (repo && getWebProjectsSet().has(repo))) {
+      await verifyDnsAndEnableHttpsForActiveRepo();
+      return;
+    }
+    if (typeof origDiagnose === 'function') return await origDiagnose.apply(this, arguments);
+  };
+
+  function onActiveRepoChanged() {
+    updateStep3WebBtnLabels();
+    const repo = getSelectedRepoClean();
+    const domIn = document.getElementById('webCustomDomainInput');
+    if (domIn && !domIn.__userTyping) {
+      domIn.__explicitlyCleared = false;
+      domIn.value = getRememberedDomain(getEffectiveRepoName());
+    }
+    if (!repo) {
+      refreshWebPagesUi();
+      return;
+    }
+    const isWeb = getWebProjectsSet().has(repo);
+    const isJs = loadJsonSet(JS_PROJ_KEY).has(repo);
+    const isWin = loadJsonSet(WIN_PROJ_KEY).has(repo);
+    const curMode = getCurrentMode();
+    if (isWeb && curMode !== 'web_pages') {
+      window.selectBuildMode('web_pages');
+    } else if (!isWeb && !isJs && !isWin && curMode === 'web_pages') {
+      window.selectBuildMode(localStorage.getItem(LAST_MOB_MODE_KEY) || 'build_only');
+    } else {
+      refreshWebPagesUi();
+    }
+    syncRepoPagesInfoFromGitHub(repo, true);
+  }
+
+  const projSel = document.getElementById('projectSelect');
+  if (projSel && !projSel.__webPagesV1Bound) {
+    projSel.__webPagesV1Bound = true;
+    projSel.addEventListener('change', onActiveRepoChanged);
+    new MutationObserver(updateStep3WebBtnLabels).observe(projSel, { childList: true });
+  }
+  const repoNameIn = document.getElementById('repoName');
+  if (repoNameIn && !repoNameIn.__webPagesV1Bound) {
+    repoNameIn.__webPagesV1Bound = true;
+    repoNameIn.addEventListener('input', refreshWebPagesUi);
+  }
+
+  const oldToggles = document.getElementById('webPagesTogglesBox');
+  if (oldToggles) oldToggles.remove();
+  mountWebPagesModeCard();
+  mountStep3WebButtons();
+  const activeAtBoot = getSelectedRepoClean();
+  if (localStorage.getItem('stavitel_cm_publish_mode') === 'web_pages' || (activeAtBoot && getWebProjectsSet().has(activeAtBoot))) {
+    window.selectBuildMode('web_pages');
+  } else {
+    refreshWebPagesUi();
+  }
+  if (activeAtBoot) syncRepoPagesInfoFromGitHub(activeAtBoot, true);
+  setTimeout(function() { mountWebPagesModeCard(); mountStep3WebButtons(); refreshWebPagesUi(); }, 480);
+})();
+</script>
 </body></html>
