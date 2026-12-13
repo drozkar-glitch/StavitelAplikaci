@@ -7344,6 +7344,26 @@ jobs:
     if (localStorage.getItem("stavitel_cm_publish_mode") === "windows_exe") window.selectBuildMode("windows_exe");
     else refreshWinPkgUi();
   })();
+
+  /* STAVITEL_WIN_YAML_INDENT_FIX_V1 */
+  if (typeof window.buildWindowsExeWorkflowYaml === 'function' && !window.__winYamlIndentWrappedV1) {
+    const _origBuildWinYml = window.buildWindowsExeWorkflowYaml;
+    window.buildWindowsExeWorkflowYaml = function() {
+      const rawYml = String(_origBuildWinYml.apply(this, arguments) || '');
+      const TEN = '          ';
+      let inRun = false;
+      return rawYml.split('\n').map(function(ln) {
+        const t = ln.trim();
+        if (inRun && t.length !== 0 && !t.startsWith('# Sync:') && !ln.startsWith(TEN)) {
+          if (ln.startsWith('      - name:')) { inRun = false; return ln; }
+          return TEN + t;
+        }
+        if (!inRun && /^\s*run:\s*\|/.test(ln)) { inRun = true; }
+        return ln;
+      }).join('\n');
+    };
+    window.__winYamlIndentWrappedV1 = true;
+  }
 </script>
 <script id="longFileAssemblerScript">
 /* === STAVITEL_LONG_FILE_ASSEMBLER_V1 === */
