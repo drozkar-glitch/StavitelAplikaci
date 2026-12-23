@@ -10706,6 +10706,38 @@ jobs:
     mountMigratorButton();
     setTimeout(mountMigratorButton, 400);
   })();
+
+/* [KMP_XCODE27_RUNNER_V1_START] */
+(function() {
+  /* KMP_XCODE27_RUNNER_V1 */
+  function patchIosRunnerToXcode27(yml) {
+    if (typeof yml !== "string") return yml;
+    return yml.replace(/^([ \t]*runs-on:[ \t]*)(['"]?)macos-latest\2([ \t]*)$/gm, "$1$2xcode-27$2$3");
+  }
+  window.__stavitelPatchIosRunnerToXcode27 = patchIosRunnerToXcode27;
+  function wrapBuildWorkflowForXcode27() {
+    var currentFn = window.buildWorkflowYaml;
+    if (typeof currentFn !== "function" || currentFn.__isXcode27RunnerWrapper) return;
+    var wrappedFn = function() {
+      var out = currentFn.apply(this, arguments);
+      return patchIosRunnerToXcode27(out);
+    };
+    wrappedFn.__isXcode27RunnerWrapper = true;
+    wrappedFn.__origBeforeXcode27 = currentFn;
+    window.buildWorkflowYaml = wrappedFn;
+  }
+  wrapBuildWorkflowForXcode27();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function() {
+      wrapBuildWorkflowForXcode27();
+      setTimeout(wrapBuildWorkflowForXcode27, 60);
+    });
+  } else {
+    setTimeout(wrapBuildWorkflowForXcode27, 0);
+    setTimeout(wrapBuildWorkflowForXcode27, 120);
+  }
+})();
+/* [KMP_XCODE27_RUNNER_V1_END] */
 </script>
 <script id="jsBundlePluginScript">
 /* === STAVITEL_JS_BUNDLE_PLUGIN_V1 === */
