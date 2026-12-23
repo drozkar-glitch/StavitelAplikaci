@@ -7364,6 +7364,571 @@ jobs:
     };
     window.__winYamlIndentWrappedV1 = true;
   }
+/* === STAVITEL_WINDOWS_EXE_TRUST_V4_START === */
+(function stavitelWindowsExeTrustV4Init() {
+    /* STAVITEL_WINDOWS_EXE_TRUST_V4 */
+    if (window.__stavitelWindowsExeTrustV4Loaded) return;
+    window.__stavitelWindowsExeTrustV4Loaded = true;
+
+    const upgradeYamlV4 = function (rawYaml, repoNameArg, appVersionArg) {
+      if (typeof rawYaml !== "string" || !rawYaml.trim()) return rawYaml;
+      let yaml = rawYaml.replace(/\r\n/g, "\n");
+      if (yaml.indexOf("STAVITEL_WINDOWS_EXE_TRUST_V4") !== -1) return yaml;
+
+      const stepsMatch = yaml.match(/^( +)steps:\s*$/m);
+      if (!stepsMatch) return yaml;
+      const stepsKeyIndent = stepsMatch[1];
+      const afterStepsIdx = stepsMatch.index + stepsMatch[0].length;
+      const restAfterSteps = yaml.slice(afterStepsIdx);
+      const firstStepMatch = restAfterSteps.match(/^\n( +)-\s+(?:name|uses):/m);
+      const stepIndent = firstStepMatch ? firstStepMatch[1] : (stepsKeyIndent + "  ");
+      const propIndent = stepIndent + "  ";
+      const envIndent = stepIndent + "    ";
+      const pyIndent = "          ";
+
+      const existingAttrs = [];
+      const attrNames = [
+        "AssemblyTitle", "AssemblyDescription", "AssemblyCompany",
+        "AssemblyProduct", "AssemblyCopyright", "AssemblyVersion",
+        "AssemblyFileVersion", "AssemblyInformationalVersion"
+      ];
+      for (let i = 0; i < attrNames.length; i++) {
+        if (yaml.indexOf(attrNames[i]) !== -1) existingAttrs.push(attrNames[i]);
+      }
+
+      yaml = yaml.replace(/^([ \t]*&\s*\$\w*csc\w*\b[^\n]*)$/gm, function (line) {
+        if (line.toLowerCase().indexOf("win32manifest") !== -1) return line;
+        return line + " \"/win32manifest:C:\\win_trust_v4\\asInvoker.manifest\" \"C:\\win_trust_v4\\WinTrustCscMeta.cs\"";
+      });
+
+      const safeApp = String(repoNameArg || "").replace(/["'\r\n]/g, "").trim();
+      const safeVer = String(appVersionArg || "1.0.0").replace(/["'\r\n]/g, "").trim();
+
+      const prePyLines = [
+        "import os, sys, re, json, glob, shutil, base64, urllib.request",
+        "trust_dir = r'C:\\win_trust_v4'",
+        "os.makedirs(trust_dir, exist_ok=True)",
+        "app_name = os.environ.get('STAVITEL_TRUST_APP', '').strip() or os.environ.get('WIN_APP_NAME', '').strip()",
+        "for cand in ('main.py', 'requirements.txt'):",
+        "    if os.path.isfile(cand):",
+        "        txt = open(cand, 'r', encoding='utf-8', errors='ignore').read()",
+        "        m = re.search(r'STAVITEL_WIN_APP:\\s*([^\\r\\n]+)', txt)",
+        "        if m and m.group(1).strip():",
+        "            app_name = m.group(1).strip()",
+        "            break",
+        "if not app_name:",
+        "    app_name = os.environ.get('GITHUB_REPOSITORY', 'WindowsApp').split('/')[-1].strip() or 'WindowsApp'",
+        "raw_ver = (os.environ.get('APP_VERSION') or os.environ.get('WIN_APP_VERSION') or os.environ.get('STAVITEL_TRUST_VER') or '1.0.0').strip()",
+        "nums = [min(65535, int(x)) for x in re.findall(r'\\d+', raw_ver)]",
+        "v4 = (nums + [0, 0, 0, 0])[:4] if nums else [1, 0, 0, 0]",
+        "ver4_str = '.'.join(str(x) for x in v4)",
+        "vault_tok = os.environ.get('VAULT_TOKEN', '').strip()",
+        "owner = os.environ.get('GITHUB_REPOSITORY_OWNER', '').strip()",
+        "has_cert = False",
+        "if vault_tok and owner:",
+        "    def _fetch_vault(fname):",
+        "        url = f'https://api.github.com/repos/{owner}/ios-keys/contents/{fname}'",
+        "        req = urllib.request.Request(url, headers={'Authorization': f'Bearer {vault_tok}', 'Accept': 'application/vnd.github+json', 'User-Agent': 'StavitelTrustV4'})",
+        "        with urllib.request.urlopen(req, timeout=20) as resp:",
+        "            data = json.loads(resp.read().decode('utf-8'))",
+        "            return base64.b64decode(data['content'])",
+        "    try:",
+        "        raw_pfx_b64 = _fetch_vault('win_cert.pfx.b64')",
+        "        raw_pwd_bytes = _fetch_vault('win_cert.pwd')",
+        "        pfx_bytes = raw_pfx_b64 if raw_pfx_b64[:2] == b'\\x30\\x82' else base64.b64decode(raw_pfx_b64.strip())",
+        "        open(os.path.join(trust_dir, 'win_cert.pfx'), 'wb').write(pfx_bytes)",
+        "        open(os.path.join(trust_dir, 'win_cert.pwd'), 'w', encoding='utf-8').write(raw_pwd_bytes.decode('utf-8', errors='ignore').strip())",
+        "        st_cands = sorted(glob.glob(r'C:\\Program Files (x86)\\Windows Kits\\10\\bin\\*\\x64\\signtool.exe'), reverse=True)",
+        "        st_exe = st_cands[0] if st_cands else (shutil.which('signtool') or '')",
+        "        if st_exe:",
+        "            open(os.path.join(trust_dir, 'signtool_path.txt'), 'w', encoding='utf-8').write(st_exe)",
+        "            has_cert = True",
+        "            print('Authenticode certifikat z ios-keys pripraven:', os.path.basename(st_exe))",
+        "    except Exception as ex:",
+        "        print('Info: win_cert.pfx.b64 v ios-keys neni aktivni, pokracuji s VersionInfo + asInvoker + ZIP:', ex)",
+        "LT, GT = chr(60), chr(62)",
+        "manifest_lines = [",
+        "    f'{LT}?xml version=\"1.0\" encoding=\"utf-8\"?{GT}',",
+        "    f'{LT}assembly manifestVersion=\"1.0\" xmlns=\"urn:schemas-microsoft-com:asm.v1\"{GT}',",
+        "    f'  {LT}assemblyIdentity version=\"{ver4_str}\" name=\"Cz.Mares.WindowsApp\" /{GT}',",
+        "    f'  {LT}trustInfo xmlns=\"urn:schemas-microsoft-com:asm.v2\"{GT}',",
+        "    f'    {LT}security{GT}',",
+        "    f'      {LT}requestedPrivileges xmlns=\"urn:schemas-microsoft-com:asm.v3\"{GT}',",
+        "    f'        {LT}requestedExecutionLevel level=\"asInvoker\" uiAccess=\"false\" /{GT}',",
+        "    f'      {LT}/requestedPrivileges{GT}',",
+        "    f'    {LT}/security{GT}',",
+        "    f'  {LT}/trustInfo{GT}',",
+        "    f'  {LT}compatibility xmlns=\"urn:schemas-microsoft-com:compatibility.v1\"{GT}',",
+        "    f'    {LT}application{GT}',",
+        "    f'      {LT}supportedOS Id=\"{{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}}\" /{GT}',",
+        "    f'      {LT}supportedOS Id=\"{{1f676c76-80e1-4239-95bb-83d0f6d0da78}}\" /{GT}',",
+        "    f'      {LT}supportedOS Id=\"{{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}}\" /{GT}',",
+        "    f'      {LT}supportedOS Id=\"{{35138b9a-5d96-4fbd-8e2d-a2440225f93a}}\" /{GT}',",
+        "    f'    {LT}/application{GT}',",
+        "    f'  {LT}/compatibility{GT}',",
+        "    f'{LT}/assembly{GT}'",
+        "]",
+        "open(os.path.join(trust_dir, 'asInvoker.manifest'), 'w', encoding='utf-8').write('\\n'.join(manifest_lines))",
+        "author_cz = 'Pavel Mare\\u0161'",
+        "copy_cz = '\\u00a9 2026 Created by Pavel Mare\\u0161'",
+        "desc_cz = f'{app_name} - Windows 11 aplikace'",
+        "orig_exe = f'{app_name}.exe'",
+        "def _st_table(code):",
+        "    return (",
+        "        f'StringTable({code!r}, ['",
+        "        f'StringStruct(\"CompanyName\", {author_cz!r}), '",
+        "        f'StringStruct(\"FileDescription\", {desc_cz!r}), '",
+        "        f'StringStruct(\"FileVersion\", {ver4_str!r}), '",
+        "        f'StringStruct(\"InternalName\", {app_name!r}), '",
+        "        f'StringStruct(\"LegalCopyright\", {copy_cz!r}), '",
+        "        f'StringStruct(\"OriginalFilename\", {orig_exe!r}), '",
+        "        f'StringStruct(\"ProductName\", {app_name!r}), '",
+        "        f'StringStruct(\"ProductVersion\", {ver4_str!r})'",
+        "        f'])'",
+        "    )",
+        "vt = f'({v4[0]}, {v4[1]}, {v4[2]}, {v4[3]})'",
+        "pyi_ver_txt = (",
+        "    f'VSVersionInfo(ffi=FixedFileInfo(filevers={vt}, prodvers={vt}, mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)), '",
+        "    f'kids=[StringFileInfo([{_st_table(\"040904B0\")}, {_st_table(\"040504B0\")}]), VarFileInfo([VarStruct(\"Translation\", [1033, 1200, 1029, 1200])])])'",
+        ")",
+        "open(os.path.join(trust_dir, 'pyi_version_info.txt'), 'w', encoding='utf-8').write(pyi_ver_txt)",
+        "existing = set(filter(None, os.environ.get('STAVITEL_EXISTING_ASM_ATTRS', '').split(',')))",
+        "cs_esc = lambda s: s.replace('\\\\', '\\\\\\\\').replace('\"', '\\\\\"')",
+        "cs_pairs = [",
+        "    ('AssemblyTitle', f'{app_name} Setup'),",
+        "    ('AssemblyDescription', f'Instalator aplikace {app_name} pro Windows 11'),",
+        "    ('AssemblyCompany', author_cz),",
+        "    ('AssemblyProduct', app_name),",
+        "    ('AssemblyCopyright', copy_cz),",
+        "    ('AssemblyVersion', ver4_str),",
+        "    ('AssemblyFileVersion', ver4_str),",
+        "    ('AssemblyInformationalVersion', raw_ver)",
+        "]",
+        "cs_lines = [f'[assembly: System.Reflection.{k}Attribute(\"{cs_esc(v)}\")]' for k, v in cs_pairs if k not in existing]",
+        "open(os.path.join(trust_dir, 'WinTrustCscMeta.cs'), 'w', encoding='utf-8-sig').write('\\n'.join(cs_lines) + '\\n')",
+        "open(os.path.join(trust_dir, 'meta_config.json'), 'w', encoding='utf-8').write(json.dumps({'app_name': app_name, 'ver4': ver4_str, 'raw_ver': raw_ver, 'author': author_cz, 'copyright': copy_cz}))",
+        "sc_lines = [",
+        "    'import os, sys, json, glob, subprocess',",
+        "    'TRUST_DIR = r\"C:\\\\win_trust_v4\"',",
+        "    'CFG_PATH = os.path.join(TRUST_DIR, \"meta_config.json\")',",
+        "    'VER_FILE = os.path.join(TRUST_DIR, \"pyi_version_info.txt\")',",
+        "    'MANIFEST_FILE = os.path.join(TRUST_DIR, \"asInvoker.manifest\")',",
+        "    'PFX_FILE = os.path.join(TRUST_DIR, \"win_cert.pfx\")',",
+        "    'PWD_FILE = os.path.join(TRUST_DIR, \"win_cert.pwd\")',",
+        "    'ST_FILE = os.path.join(TRUST_DIR, \"signtool_path.txt\")',",
+        "    '_OrigPopen = subprocess.Popen',",
+        "    'def _sign_bin(target):',",
+        "    '    try:',",
+        "    '        if not (target and os.path.isfile(target) and os.path.isfile(PFX_FILE) and os.path.isfile(ST_FILE)): return',",
+        "    '        st = open(ST_FILE, \"r\", encoding=\"utf-8\").read().strip()',",
+        "    '        pwd = open(PWD_FILE, \"r\", encoding=\"utf-8\").read().strip() if os.path.isfile(PWD_FILE) else \"\"',",
+        "    '        for ts in (\"http://timestamp.digicert.com\", \"http://timestamp.sectigo.com\"):',",
+        "    '            cmd = [st, \"sign\", \"/f\", PFX_FILE, \"/fd\", \"SHA256\", \"/tr\", ts, \"/td\", \"SHA256\"] + ([\"/p\", pwd] if pwd else []) + [target]',",
+        "    '            p = _OrigPopen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)',",
+        "    '            p.communicate()',",
+        "    '            if p.returncode == 0: break',",
+        "    '    except Exception:',",
+        "    '        pass',",
+        "    'def _patch_pyi_list(lst):',",
+        "    '    out = [x for x in lst if str(x) != \"--uac-admin\"]',",
+        "    '    has_spec = any(str(x).lower().endswith(\".spec\") for x in out)',",
+        "    '    ins = []',",
+        "    '    if \"--noupx\" not in out: ins.append(\"--noupx\")',",
+        "    '    if (not has_spec) and (\"--version-file\" not in out) and not any(str(x).startswith(\"--version-file=\") for x in out) and os.path.isfile(VER_FILE):',",
+        "    '        ins.extend([\"--version-file\", VER_FILE])',",
+        "    '    if not ins: return out',",
+        "    '    idx = 1',",
+        "    '    for i, tok in enumerate(out[:4]):',",
+        "    '        if str(tok).lower() in (\"pyinstaller\", \"pyinstaller.__main__\") or os.path.basename(str(tok)).lower() in (\"pyinstaller\", \"pyinstaller.exe\"):',",
+        "    '            idx = i + 1',",
+        "    '    return list(out[:idx]) + ins + list(out[idx:])',",
+        "    'if os.path.isfile(CFG_PATH):',",
+        "    '    try:',",
+        "    '        orig_av = [str(x).lower() for x in getattr(sys, \"orig_argv\", sys.argv)]',",
+        "    '        is_pyi_proc = any(os.path.basename(x) in (\"pyinstaller\", \"pyinstaller.exe\") for x in orig_av[:2]) or (len(orig_av) >= 3 and orig_av[1] == \"-m\" and orig_av[2] in (\"pyinstaller\", \"pyinstaller.__main__\"))',",
+        "    '        if is_pyi_proc:',",
+        "    '            sys.argv[:] = [sys.argv[0]] + _patch_pyi_list(sys.argv[1:])[0:]',",
+        "    '    except Exception:',",
+        "    '        pass',",
+        "    '    _csc_seq = [0]',",
+        "    '    class _TrustPopen(_OrigPopen):',",
+        "    '        def __init__(self, args, *a, **kw):',",
+        "    '            self._sign_targets = []',",
+        "    '            self._scan_dist = False',",
+        "    '            self._post_done = False',",
+        "    '            try:',",
+        "    '                if isinstance(args, (list, tuple)) and len(args) >= 1:',",
+        "    '                    b0 = os.path.basename(str(args[0])).lower()',",
+        "    '                    head_low = [str(x).lower() for x in args[:4]]',",
+        "    '                    if b0 in (\"pyinstaller\", \"pyinstaller.exe\") or (len(head_low) >= 3 and head_low[1] == \"-m\" and head_low[2] in (\"pyinstaller\", \"pyinstaller.__main__\")):',",
+        "    '                        args = _patch_pyi_list(list(args))',",
+        "    '                        self._scan_dist = True',",
+        "    '                    elif b0 in (\"csc\", \"csc.exe\"):',",
+        "    '                        al = list(args)',",
+        "    '                        out_exe = \"\"',",
+        "    '                        cs_blobs = []',",
+        "    '                        for item in al[1:]:',",
+        "    '                            s = str(item)',",
+        "    '                            sl = s.lower()',",
+        "    '                            if sl.startswith((\"/out:\", \"-out:\")): out_exe = s.split(\":\", 1)[1].strip(\"\\\"\")',",
+        "    '                            elif sl.endswith(\".cs\") and os.path.isfile(s):',",
+        "    '                                cs_blobs.append(open(s, \"r\", encoding=\"utf-8\", errors=\"ignore\").read())',",
+        "    '                        joined_cs = \"\\n\".join(cs_blobs)',",
+        "    '                        cfg = json.loads(open(CFG_PATH, \"r\", encoding=\"utf-8\").read())',",
+        "    '                        is_uninst = \"uninstall\" in os.path.basename(out_exe).lower()',",
+        "    '                        title_val = (cfg[\"app_name\"] + \" Uninstaller\") if is_uninst else (cfg[\"app_name\"] + \" Setup\")',",
+        "    '                        desc_val = (\"Odinstalator aplikace \" + cfg[\"app_name\"]) if is_uninst else (\"Instalator aplikace \" + cfg[\"app_name\"] + \" pro Windows 11\")',",
+        "    '                        esc = lambda v: v.replace(\"\\\\\", \"\\\\\\\\\").replace(\"\\\"\", \"\\\\\\\"\")',",
+        "    '                        pairs = [(\"AssemblyTitle\", title_val), (\"AssemblyDescription\", desc_val), (\"AssemblyCompany\", cfg[\"author\"]), (\"AssemblyProduct\", cfg[\"app_name\"]), (\"AssemblyCopyright\", cfg[\"copyright\"]), (\"AssemblyVersion\", cfg[\"ver4\"]), (\"AssemblyFileVersion\", cfg[\"ver4\"]), (\"AssemblyInformationalVersion\", cfg[\"raw_ver\"])]',",
+        "    '                        add_lines = [f\"[assembly: System.Reflection.{k}Attribute(\\\"{esc(v)}\\\")]\" for k, v in pairs if k not in joined_cs]',",
+        "    '                        if not any(\"win32manifest\" in str(x).lower() for x in al) and os.path.isfile(MANIFEST_FILE):',",
+        "    '                            al.insert(1, \"/win32manifest:\" + MANIFEST_FILE)',",
+        "    '                        if add_lines:',",
+        "    '                            _csc_seq[0] += 1',",
+        "    '                            mf = os.path.join(TRUST_DIR, f\"_CscMeta_{os.getpid()}_{_csc_seq[0]}.cs\")',",
+        "    '                            open(mf, \"w\", encoding=\"utf-8-sig\").write(\"\\n\".join(add_lines) + \"\\n\")',",
+        "    '                            al.append(mf)',",
+        "    '                        args = al',",
+        "    '                        if out_exe: self._sign_targets.append(out_exe)',",
+        "    '            except Exception:',",
+        "    '                pass',",
+        "    '            super().__init__(args, *a, **kw)',",
+        "    '        def _finish_trust(self):',",
+        "    '            if self._post_done or self.returncode != 0: return',",
+        "    '            self._post_done = True',",
+        "    '            for t in self._sign_targets: _sign_bin(t)',",
+        "    '            if self._scan_dist and os.path.isdir(\"dist\"):',",
+        "    '                for root, _, files in os.walk(\"dist\"):',",
+        "    '                    for fn in files:',",
+        "    '                        if fn.lower().endswith(\".exe\"): _sign_bin(os.path.join(root, fn))',",
+        "    '        def wait(self, *a, **kw):',",
+        "    '            rc = super().wait(*a, **kw)',",
+        "    '            self._finish_trust()',",
+        "    '            return rc',",
+        "    '        def __exit__(self, *a, **kw):',",
+        "    '            res = super().__exit__(*a, **kw)',",
+        "    '            self._finish_trust()',",
+        "    '            return res',",
+        "    '    subprocess.Popen = _TrustPopen'",
+        "]",
+        "open(os.path.join(trust_dir, 'sitecustomize.py'), 'w', encoding='utf-8').write('\\n'.join(sc_lines) + '\\n')",
+        "prev_pp = os.environ.get('PYTHONPATH', '').strip()",
+        "new_pp = trust_dir if not prev_pp else (trust_dir + os.pathsep + prev_pp)",
+        "gh_env = os.environ.get('GITHUB_ENV', '')",
+        "if gh_env:",
+        "    with open(gh_env, 'a', encoding='utf-8') as ef:",
+        "        ef.write(f'PYTHONPATH={new_pp}\\n')",
+        "print(f'Windows Trust V4 pripraven: {app_name} v{ver4_str} (--noupx, VSVersionInfo, asInvoker, signed={has_cert})')"
+      ];
+
+      const postPyLines = [
+        "import os, sys, json, time, glob, hashlib, zipfile, subprocess",
+        "trust_dir = r'C:\\win_trust_v4'",
+        "sc_file = os.path.join(trust_dir, 'sitecustomize.py')",
+        "if os.path.isfile(sc_file):",
+        "    try: os.remove(sc_file)",
+        "    except Exception: pass",
+        "repo = os.environ.get('GITHUB_REPOSITORY', '').strip()",
+        "rel_dir = r'C:\\win_release_v4'",
+        "os.makedirs(rel_dir, exist_ok=True)",
+        "dl_ok = False",
+        "for attempt in range(4):",
+        "    r = subprocess.run(['gh', 'release', 'download', 'exe-latest', '-R', repo, '-D', rel_dir, '--clobber'], capture_output=True, text=True)",
+        "    if r.returncode == 0:",
+        "        dl_ok = True",
+        "        break",
+        "    time.sleep(2)",
+        "if not dl_ok:",
+        "    print('Upozorneni: Release exe-latest nebyl nalezen ke stazeni pro ZIP zabaleni.')",
+        "    sys.exit(0)",
+        "pfx_file = os.path.join(trust_dir, 'win_cert.pfx')",
+        "pwd_file = os.path.join(trust_dir, 'win_cert.pwd')",
+        "st_file = os.path.join(trust_dir, 'signtool_path.txt')",
+        "has_cert = os.path.isfile(pfx_file) and os.path.isfile(st_file)",
+        "exe_files = sorted([f for f in glob.glob(os.path.join(rel_dir, '*.exe')) if os.path.basename(f).lower() != 'uninstall.exe'])",
+        "upload_list = []",
+        "is_signed = False",
+        "def _sha256(p):",
+        "    h = hashlib.sha256()",
+        "    with open(p, 'rb') as fp:",
+        "        while True:",
+        "            b = fp.read(1048576)",
+        "            if not b: break",
+        "            h.update(b)",
+        "    return h.hexdigest()",
+        "zip_entries = []",
+        "for exe_path in exe_files:",
+        "    if has_cert:",
+        "        chk = subprocess.run(['pwsh', '-NoProfile', '-Command', f'(Get-AuthenticodeSignature -LiteralPath {exe_path!r}).Status'], capture_output=True, text=True)",
+        "        if chk.stdout.strip() != 'Valid':",
+        "            st = open(st_file, 'r', encoding='utf-8').read().strip()",
+        "            pwd = open(pwd_file, 'r', encoding='utf-8').read().strip() if os.path.isfile(pwd_file) else ''",
+        "            for ts in ('http://timestamp.digicert.com', 'http://timestamp.sectigo.com'):",
+        "                cmd = [st, 'sign', '/f', pfx_file, '/fd', 'SHA256', '/tr', ts, '/td', 'SHA256'] + (['/p', pwd] if pwd else []) + [exe_path]",
+        "                if subprocess.run(cmd).returncode == 0:",
+        "                    upload_list.append(exe_path)",
+        "                    break",
+        "        chk2 = subprocess.run(['pwsh', '-NoProfile', '-Command', f'(Get-AuthenticodeSignature -LiteralPath {exe_path!r}).Status'], capture_output=True, text=True)",
+        "        is_signed = (chk2.stdout.strip() == 'Valid')",
+        "    vi = subprocess.run(['pwsh', '-NoProfile', '-Command', f'$v=(Get-Item -LiteralPath {exe_path!r}).VersionInfo; [pscustomobject]@{{File=Split-Path {exe_path!r} -Leaf;Company=$v.CompanyName;Product=$v.ProductName;Version=$v.FileVersion;Copyright=$v.LegalCopyright}} | ConvertTo-Json -Compress'], capture_output=True, text=True)",
+        "    if vi.stdout.strip(): print('Overena Windows VersionInfo metadata:', vi.stdout.strip())",
+        "    exe_name = os.path.basename(exe_path)",
+        "    zip_name = exe_name[:-4] + '.zip'",
+        "    zip_path = os.path.join(rel_dir, zip_name)",
+        "    with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:",
+        "        zf.write(exe_path, arcname=exe_name)",
+        "    upload_list.append(zip_path)",
+        "    zip_entries.append((exe_name, _sha256(exe_path), zip_name, _sha256(zip_path)))",
+        "if zip_entries:",
+        "    sums_path = os.path.join(rel_dir, 'SHA256SUMS.txt')",
+        "    sums_lines = []",
+        "    for en, eh, zn, zh in zip_entries:",
+        "        sums_lines.append(f'{eh}  {en}')",
+        "        sums_lines.append(f'{zh}  {zn}')",
+        "    open(sums_path, 'w', encoding='utf-8').write('\\n'.join(sums_lines) + '\\n')",
+        "    upload_list.append(sums_path)",
+        "    vj_path = os.path.join(rel_dir, 'version.json')",
+        "    vj = {}",
+        "    if os.path.isfile(vj_path):",
+        "        try: vj = json.loads(open(vj_path, 'r', encoding='utf-8').read())",
+        "        except Exception: vj = {}",
+        "    en0, eh0, zn0, zh0 = zip_entries[0]",
+        "    vj['exe_file'] = en0",
+        "    vj['exe_sha256'] = eh0",
+        "    vj['zip_file'] = zn0",
+        "    vj['zip_sha256'] = zh0",
+        "    vj['signed'] = is_signed",
+        "    vj['trust_v4'] = True",
+        "    open(vj_path, 'w', encoding='utf-8').write(json.dumps(vj, ensure_ascii=False, indent=2) + '\\n')",
+        "    upload_list.append(vj_path)",
+        "    subprocess.run(['gh', 'release', 'upload', 'exe-latest', '-R', repo] + upload_list + ['--clobber'], check=True)",
+        "    print(f'Nahrano do exe-latest: {zn0} (SHA-256: {zh0})')"
+      ];
+
+      const preStepBlock = [
+        stepIndent + "- name: Windows Trust Metadata, --noupx & Manifest (STAVITEL_WINDOWS_EXE_TRUST_V4)",
+        propIndent + "shell: python",
+        propIndent + "env:",
+        envIndent + "VAULT_TOKEN: $" + "{{ secrets.VAULT_TOKEN }}",
+        envIndent + "STAVITEL_TRUST_APP: \"" + safeApp + "\"",
+        envIndent + "STAVITEL_TRUST_VER: \"" + safeVer + "\"",
+        envIndent + "STAVITEL_EXISTING_ASM_ATTRS: \"" + existingAttrs.join(",") + "\"",
+        propIndent + "run: |"
+      ].concat(prePyLines.map(function (l) { return pyIndent + l; })).join("\n");
+
+      const postStepBlock = [
+        stepIndent + "- name: Package .ZIP Archive & Sync exe-latest (STAVITEL_WINDOWS_EXE_TRUST_V4)",
+        propIndent + "shell: python",
+        propIndent + "env:",
+        envIndent + "GH_TOKEN: $" + "{{ secrets.GITHUB_TOKEN }}",
+        propIndent + "run: |"
+      ].concat(postPyLines.map(function (l) { return pyIndent + l; })).join("\n");
+
+      const stepHeaderRe = new RegExp("^" + stepIndent + "-\\s+(?:name|uses):", "gm");
+      stepHeaderRe.lastIndex = afterStepsIdx;
+      const stepPositions = [];
+      let sm;
+      while ((sm = stepHeaderRe.exec(yaml)) !== null) {
+        stepPositions.push(sm.index);
+      }
+
+      let insertIdx = stepPositions.length > 1 ? stepPositions[1] : yaml.length;
+      for (let i = 0; i < stepPositions.length; i++) {
+        const start = stepPositions[i];
+        const end = (i + 1 < stepPositions.length) ? stepPositions[i + 1] : yaml.length;
+        const chunk = yaml.slice(start, end);
+        if (chunk.indexOf("setup-python") !== -1) {
+          insertIdx = end;
+          break;
+        }
+      }
+
+      const beforePre = yaml.slice(0, insertIdx).replace(/\n*$/, "\n\n");
+      const afterPre = yaml.slice(insertIdx).replace(/^\n+/, "");
+      const combined = (beforePre + preStepBlock + "\n\n" + afterPre).replace(/\n*$/, "\n\n") + postStepBlock + "\n";
+      return combined;
+    };
+
+    window.__stavitelUpgradeWindowsYamlV4 = upgradeYamlV4;
+
+    if (typeof window.buildWindowsExeWorkflowYaml === "function" && !window.buildWindowsExeWorkflowYaml.__trustV4Wrapped) {
+      const origFn = window.buildWindowsExeWorkflowYaml;
+      const wrappedFn = function (repoName, appVersion) {
+        const baseYaml = origFn.apply(this, arguments);
+        return upgradeYamlV4(baseYaml, repoName, appVersion);
+      };
+      wrappedFn.__trustV4Wrapped = true;
+      window.buildWindowsExeWorkflowYaml = wrappedFn;
+    }
+
+    const resolveSelectedRepoAndCreds = function () {
+      let tok = "";
+      let owner = "";
+      let repo = "";
+      const tokIds = ["ghToken", "githubToken", "token", "patToken"];
+      for (let i = 0; i < tokIds.length; i++) {
+        const el = document.getElementById(tokIds[i]);
+        if (el && el.value && el.value.trim().length > 20) { tok = el.value.trim(); break; }
+      }
+      if (!tok) {
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          const v = (localStorage.getItem(k) || "").trim();
+          if (/^(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,})$/.test(v)) { tok = v; break; }
+        }
+      }
+      const ownerIds = ["ghOwner", "githubOwner", "repoOwner", "owner"];
+      for (let i = 0; i < ownerIds.length; i++) {
+        const el = document.getElementById(ownerIds[i]);
+        if (el && el.value && el.value.trim()) { owner = el.value.trim(); break; }
+      }
+      if (!owner) owner = (localStorage.getItem("ghOwner") || localStorage.getItem("stavitel_owner") || "").trim();
+
+      const repoEls = ["projectSelect", "repoSelect", "existingRepoSelect", "repoName"];
+      for (let i = 0; i < repoEls.length; i++) {
+        const el = document.getElementById(repoEls[i]);
+        if (el && el.value && el.value.trim() && el.value !== "__new__") {
+          repo = el.value.trim();
+          break;
+        }
+      }
+      if (!repo) {
+        const exeBtn = document.getElementById("btnDownloadLatestExeLeft");
+        if (exeBtn) {
+          const m = (exeBtn.textContent || "").match(/\(([^()]+)\)\s*$/);
+          if (m && m[1]) repo = m[1].trim();
+        }
+      }
+      if (repo.indexOf("/") !== -1) {
+        const parts = repo.split("/");
+        if (!owner) owner = parts[0];
+        repo = parts[1];
+      }
+      return { tok: tok, owner: owner, repo: repo };
+    };
+
+    window.downloadLatestProjectWinZip = async function () {
+      const btn = document.getElementById("btnDownloadLatestWinZipLeft");
+      const origLabel = btn ? btn.textContent : "";
+      try {
+        const f = window.__stavitelOrigNativeFetch || window.fetch.bind(window);
+        const info = resolveSelectedRepoAndCreds();
+        if (!info.tok) { alert("Chybí GitHub token v Kroku 1."); return; }
+        if (!info.repo || info.repo === "StavitelAplikaci" || info.repo === "ios-keys") {
+          alert("Nejprve v Kroku 1 vyber konkrétní Windows 11 projekt.");
+          return;
+        }
+        let owner = info.owner;
+        if (!owner) {
+          const ur = await f("https://api.github.com/user", { headers: { Authorization: "Bearer " + info.tok } });
+          if (ur.ok) owner = (await ur.json()).login;
+        }
+        if (btn) { btn.disabled = true; btn.textContent = "⏳ Hledám .ZIP v exe-latest..."; }
+        const relRes = await f("https://api.github.com/repos/" + owner + "/" + info.repo + "/releases/tags/exe-latest?_t=" + Date.now(), {
+          headers: { Authorization: "Bearer " + info.tok, Accept: "application/vnd.github+json" }
+        });
+        if (relRes.status === 404) {
+          alert("Projekt " + info.repo + " zatím nemá žádný Windows Release (exe-latest). Nejprve spusť sestavení v režimu Windows 11.");
+          return;
+        }
+        if (!relRes.ok) throw new Error("GitHub API vrátil HTTP " + relRes.status);
+        const relJson = await relRes.json();
+        const assets = Array.isArray(relJson.assets) ? relJson.assets : [];
+        let zipAsset = assets.find(function (a) { return a && a.name && /-setup\.zip$/i.test(a.name); });
+        if (!zipAsset) zipAsset = assets.find(function (a) { return a && a.name && /\.zip$/i.test(a.name); });
+
+        if (!zipAsset) {
+          const fallbackOk = confirm(
+            "Poslední Release exe-latest projektu " + info.repo + " byl sestaven ještě starší šablonou bez .ZIP archivu.\n\n" +
+            "Klikni jednou na Sestavit v režimu Windows 11 — nový build V4 automaticky doplní Windows VersionInfo metadata, asInvoker manifest, --noupx a vytvoří i .ZIP balíček bez blokace prohlížeče.\n\n" +
+            "Chceš prozatím stáhnout stávající .EXE soubor?"
+          );
+          if (fallbackOk && typeof window.downloadLatestProjectExe === "function") {
+            window.downloadLatestProjectExe();
+          }
+          return;
+        }
+
+        if (btn) btn.textContent = "⬇️ Stahuji " + zipAsset.name + "...";
+        const binRes = await f(zipAsset.url, {
+          headers: { Authorization: "Bearer " + info.tok, Accept: "application/octet-stream" }
+        });
+        if (!binRes.ok) {
+          if (zipAsset.browser_download_url) {
+            window.open(zipAsset.browser_download_url, "_blank");
+            return;
+          }
+          throw new Error("Stažení .ZIP selhalo (HTTP " + binRes.status + ")");
+        }
+        const blob = await binRes.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = zipAsset.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 30000);
+      } catch (err) {
+        alert("Chyba při stahování .ZIP instalátoru: " + (err && err.message ? err.message : String(err)));
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          syncWinZipBtnWithExeBtn();
+          if (!btn.textContent || btn.textContent.indexOf("⏳") !== -1 || btn.textContent.indexOf("⬇️") !== -1) {
+            btn.textContent = origLabel || "📦 Stáhnout instalátor .ZIP — bez blokace";
+          }
+        }
+      }
+    };
+
+    function syncWinZipBtnWithExeBtn() {
+      const exeBtn = document.getElementById("btnDownloadLatestExeLeft");
+      const zipBtn = document.getElementById("btnDownloadLatestWinZipLeft");
+      if (!exeBtn || !zipBtn) return;
+      zipBtn.style.display = exeBtn.style.display;
+      zipBtn.hidden = exeBtn.hidden;
+      if (!zipBtn.disabled) {
+        const m = (exeBtn.textContent || "").match(/\(([^()]+)\)\s*$/);
+        const suffix = (m && m[1]) ? " (" + m[1].trim() + ")" : "";
+        const targetText = "📦 Stáhnout instalátor .ZIP — bez blokace" + suffix;
+        if (zipBtn.textContent !== targetText) zipBtn.textContent = targetText;
+      }
+    }
+
+    function ensureWinZipBtnMounted() {
+      const exeBtn = document.getElementById("btnDownloadLatestExeLeft");
+      if (!exeBtn || !exeBtn.parentNode) return;
+      let zipBtn = document.getElementById("btnDownloadLatestWinZipLeft");
+      if (!zipBtn) {
+        zipBtn = document.createElement("button");
+        zipBtn.type = "button";
+        zipBtn.id = "btnDownloadLatestWinZipLeft";
+        zipBtn.className = exeBtn.className || "";
+        zipBtn.style.cssText = exeBtn.style.cssText || "";
+        zipBtn.style.background = "linear-gradient(135deg, #059669, #0d9488)";
+        zipBtn.style.color = "#ffffff";
+        zipBtn.style.fontWeight = "700";
+        zipBtn.style.border = "1px solid rgba(16, 185, 129, 0.55)";
+        zipBtn.title = "Stáhne instalátor zabalený v .ZIP (Edge a Chrome ho neblokují při stahování jako holé .EXE)";
+        zipBtn.addEventListener("click", function () { window.downloadLatestProjectWinZip(); });
+        exeBtn.parentNode.insertBefore(zipBtn, exeBtn);
+
+        const obs = new MutationObserver(function () { syncWinZipBtnWithExeBtn(); });
+        obs.observe(exeBtn, { attributes: true, childList: true, characterData: true, subtree: true });
+      }
+      syncWinZipBtnWithExeBtn();
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", ensureWinZipBtnMounted);
+    } else {
+      ensureWinZipBtnMounted();
+    }
+    setTimeout(ensureWinZipBtnMounted, 400);
+    setTimeout(ensureWinZipBtnMounted, 1500);
+  })();
+/* === STAVITEL_WINDOWS_EXE_TRUST_V4_END === */
 </script>
 <script id="longFileAssemblerScript">
 /* === STAVITEL_LONG_FILE_ASSEMBLER_V1 === */
