@@ -3438,7 +3438,7 @@ jobs:
       '              bg = Image.new("RGBA", (1024, 1024), bg_rgb + (255,))',
       '              return Image.alpha_composite(bg, rgba).convert("RGB")',
       '          ANDR_NS = "{http://schemas.android.com/apk/res/android}"',
-      '          res_roots = [d for d in ["composeApp/src/androidMain/res", "app/src/main/res"] if os.path.isdir(d)]',
+      '          res_roots = [d for d in ["androidApp/src/main/res", "composeApp/src/androidMain/res", "app/src/main/res"] if os.path.isdir(d)]',
       '          color_map = {}',
       '          for rroot in res_roots:',
       '              for vxml in glob.glob(os.path.join(rroot, "values*", "*.xml")):',
@@ -3655,7 +3655,7 @@ jobs:
       '              return None',
       '          base = None',
       '          gradle_icon = os.path.join(icon_dir, "app-icon-1024.png")',
-      '          for hi_cand in ["composeApp/src/androidMain/ic_launcher-playstore.png", "app/src/main/ic_launcher-playstore.png", gradle_icon]:',
+      '          for hi_cand in ["androidApp/src/main/ic_launcher-playstore.png", "composeApp/src/androidMain/ic_launcher-playstore.png", "app/src/main/ic_launcher-playstore.png", gradle_icon]:',
       '              if os.path.isfile(hi_cand) and os.path.getsize(hi_cand) ' + GT + ' 1000:',
       '                  try:',
       '                      cand_im = flatten_icon(Image.open(hi_cand))',
@@ -15087,5 +15087,830 @@ jobs:
   setTimeout(function() { ensureGeminiContextButton(); updateGeminiContextBtnLabel(); }, 800);
   setTimeout(updateGeminiContextBtnLabel, 2500);
 })();
-</script>
+</script><script id="icon3dStudioScript">/* === STAVITEL_ICON_3D_STUDIO_V1 === */
+(function installStavitel3dIconStudioV1() {
+    const LT = String.fromCharCode(60);
+    const GT = String.fromCharCode(62);
+    const SL = String.fromCharCode(47);
+    const NL = String.fromCharCode(10);
+    function isLt(a, b) { return String(a - b).charAt(0) === "-"; }
+    function isGt(a, b) { return isLt(b, a); }
+    function isGte(a, b) { return !isLt(a, b); }
+    function u32(x) { const v = (x | 0); return String(v).charAt(0) === "-" ? (v + 4294967296) : v; }
+    const nativeFetchFn = window.__stavitelOrigNativeFetch || window.fetch.bind(window);
+    function isSysRepo(n) { return /^(stavitelaplikaci|ios-keys|stavitelpm|__new__)$/i.test(String(n || "").trim()); }
+    function logUi(msg, kind) { if (typeof window.log === "function") window.log(msg, kind || "info"); }
+
+    const CRC_TABLE = (function() {
+      const t = new Array(256);
+      for (let n = 0; isLt(n, 256); n++) {
+        let c = n;
+        for (let k = 0; isLt(k, 8); k++) {
+          c = (c % 2 !== 0) ? u32(Math.floor(c / 2) ^ 0xEDB88320) : Math.floor(c / 2);
+        }
+        t[n] = c;
+      }
+      return t;
+    })();
+
+    function crc32Bytes(arr) {
+      let crc = 0xFFFFFFFF;
+      for (let i = 0; isLt(i, arr.length); i++) {
+        crc = u32(CRC_TABLE[(crc ^ arr[i]) & 255] ^ Math.floor(crc / 256));
+      }
+      return u32(crc ^ 0xFFFFFFFF);
+    }
+
+    function writeU32BE(buf, off, val) {
+      const u = u32(val);
+      buf[off] = Math.floor(u / 16777216) & 255;
+      buf[off + 1] = Math.floor(u / 65536) & 255;
+      buf[off + 2] = Math.floor(u / 256) & 255;
+      buf[off + 3] = u & 255;
+    }
+
+    function makePngChunk(typeAscii, dataBytes) {
+      const len = dataBytes.length;
+      const out = new Uint8Array(12 + len);
+      writeU32BE(out, 0, len);
+      for (let i = 0; isLt(i, 4); i++) out[4 + i] = typeAscii.charCodeAt(i);
+      out.set(dataBytes, 8);
+      writeU32BE(out, 8 + len, crc32Bytes(out.subarray(4, 8 + len)));
+      return out;
+    }
+
+    function uint8ToBase64(bytes) {
+      const chunks = [];
+      for (let i = 0; isLt(i, bytes.length); i += 8192) {
+        const sub = bytes.subarray(i, Math.min(i + 8192, bytes.length));
+        let s = "";
+        for (let j = 0; isLt(j, sub.length); j++) s += String.fromCharCode(sub[j]);
+        chunks.push(s);
+      }
+      return btoa(chunks.join(""));
+    }
+
+    function base64ToUint8(b64) {
+      const bin = atob(String(b64 || "").replace(/\s+/g, ""));
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; isLt(i, bin.length); i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+
+    function decodeBase64Utf8(b64) {
+      return new TextDecoder("utf-8").decode(base64ToUint8(b64));
+    }
+
+    async function compressZlibBytes(rawBytes) {
+      if (typeof CompressionStream !== "function") return null;
+      try {
+        const cs = new CompressionStream("deflate");
+        const writer = cs.writable.getWriter();
+        writer.write(rawBytes);
+        writer.close();
+        const z = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+        if (isGte(z.length, 6) && ((z[0] * 256 + z[1]) % 31 === 0) && ((z[0] & 15) === 8)) return z;
+      } catch (_) {}
+      return null;
+    }
+
+    async function encodeCanvasRgb24Base64(canvas) {
+      const w = canvas.width, h = canvas.height;
+      const rgba = canvas.getContext("2d").getImageData(0, 0, w, h).data;
+      const rowLen = 1 + w * 3;
+      const raw = new Uint8Array(h * rowLen);
+      for (let y = 0; isLt(y, h); y++) {
+        const rOff = y * rowLen;
+        raw[rOff] = 1;
+        let pOff = y * w * 4, pr = 0, pg = 0, pb = 0;
+        for (let x = 0; isLt(x, w); x++) {
+          const r = rgba[pOff], g = rgba[pOff + 1], b = rgba[pOff + 2];
+          const dOff = rOff + 1 + x * 3;
+          raw[dOff] = (r - pr) & 255;
+          raw[dOff + 1] = (g - pg) & 255;
+          raw[dOff + 2] = (b - pb) & 255;
+          pr = r; pg = g; pb = b; pOff += 4;
+        }
+      }
+      const z = await compressZlibBytes(raw);
+      if (!z) return canvas.toDataURL("image/png").split(",")[1];
+      const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+      const ihdr = new Uint8Array(13);
+      writeU32BE(ihdr, 0, w);
+      writeU32BE(ihdr, 4, h);
+      ihdr[8] = 8; ihdr[9] = 2;
+      const c1 = makePngChunk("IHDR", ihdr), c2 = makePngChunk("IDAT", z), c3 = makePngChunk("IEND", new Uint8Array(0));
+      const total = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
+      total.set(sig, 0);
+      total.set(c1, sig.length);
+      total.set(c2, sig.length + c1.length);
+      total.set(c3, sig.length + c1.length + c2.length);
+      return uint8ToBase64(total);
+    }
+
+    function encodeCanvasRgbaBase64(canvas) {
+      return canvas.toDataURL("image/png").split(",")[1];
+    }
+
+    function getActiveRepoName() {
+      const sel = document.getElementById("projectSelect");
+      if (sel && sel.value) {
+        const v = String(sel.value).trim();
+        if (v && v !== "__new__" && !/^--/.test(v)) return v;
+      }
+      const inp = document.getElementById("repoName");
+      return (inp && inp.value) ? String(inp.value).trim() : "";
+    }
+
+    function getGhTokenValue() {
+      const cands = [
+        document.getElementById("ghToken") ? document.getElementById("ghToken").value : "",
+        document.getElementById("githubToken") ? document.getElementById("githubToken").value : "",
+        localStorage.getItem("stavitel_gh_token"),
+        localStorage.getItem("gh_token"),
+        localStorage.getItem("github_token")
+      ];
+      for (let i = 0; isLt(i, cands.length); i++) {
+        const c = cands[i];
+        if (c && typeof c === "string" && isGt(c.trim().length, 15)) return c.trim();
+      }
+      for (let j = 0; isLt(j, localStorage.length); j++) {
+        const val = String(localStorage.getItem(localStorage.key(j)) || "").trim();
+        if (/^(ghp_|github_pat_|gho_)/.test(val)) return val;
+      }
+      return "";
+    }
+
+    async function resolveGhOwner(tok) {
+      const direct = (
+        (document.getElementById("ghUsername") ? document.getElementById("ghUsername").value : "") ||
+        (document.getElementById("ghOwner") ? document.getElementById("ghOwner").value : "") ||
+        localStorage.getItem("stavitel_gh_user") || localStorage.getItem("stavitel_gh_owner") || localStorage.getItem("gh_owner") || ""
+      ).trim();
+      if (direct) return direct;
+      if (tok) {
+        try {
+          const r = await nativeFetchFn("https://api.github.com/user", {
+            headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + tok }
+          });
+          if (r.ok) { const j = await r.json(); if (j && j.login) return String(j.login).trim(); }
+        } catch (_) {}
+      }
+      return "drozkar-glitch";
+    }
+
+    function mkCanvas(w, h) {
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      return c;
+    }
+
+    function stepDownCanvas(src, targetSz) {
+      let cur = src;
+      while (isGt(cur.width, targetSz * 2)) {
+        const half = Math.max(targetSz, Math.round(cur.width / 2));
+        const nxt = mkCanvas(half, half);
+        const nctx = nxt.getContext("2d");
+        nctx.imageSmoothingEnabled = true; nctx.imageSmoothingQuality = "high";
+        nctx.drawImage(cur, 0, 0, half, half);
+        cur = nxt;
+      }
+      if (cur.width === targetSz && cur.height === targetSz) return cur;
+      const out = mkCanvas(targetSz, targetSz);
+      const octx = out.getContext("2d");
+      octx.imageSmoothingEnabled = true; octx.imageSmoothingQuality = "high";
+      octx.drawImage(cur, 0, 0, targetSz, targetSz);
+      return out;
+    }
+
+    function rgbToHex(r, g, b) {
+      const h = function(v) {
+        const s = Math.max(0, Math.min(255, Math.round(v))).toString(16).toUpperCase();
+        return isLt(s.length, 2) ? ("0" + s) : s;
+      };
+      return "#" + h(r) + h(g) + h(b);
+    }
+
+    function hexToRgb(hex) {
+      const clean = String(hex || "#0F172A").replace("#", "").trim();
+      if (clean.length !== 6) return { r: 15, g: 23, b: 42 };
+      return { r: parseInt(clean.slice(0, 2), 16) || 0, g: parseInt(clean.slice(2, 4), 16) || 0, b: parseInt(clean.slice(4, 6), 16) || 0 };
+    }
+
+    function analyzeMasterEdges(c1024) {
+      const d = c1024.getContext("2d").getImageData(0, 0, 1024, 1024).data;
+      let rS = 0, gS = 0, bS = 0, opC = 0, aS = 0, tot = 0;
+      const sp = function(x, y) {
+        const idx = (y * 1024 + x) * 4;
+        const a = d[idx + 3];
+        aS += a; tot++;
+        if (isGt(a, 180)) { rS += d[idx]; gS += d[idx + 1]; bS += d[idx + 2]; opC++; }
+      };
+      for (let i = 0; isLt(i, 1024); i += 4) {
+        for (let b = 2; isLt(b, 14); b += 4) {
+          sp(i, b); sp(i, 1023 - b); sp(b, i); sp(1023 - b, i);
+        }
+      }
+      return {
+        hasTrans: isLt(tot ? (aS / tot) : 255, 242),
+        bgHex: opC ? rgbToHex(rS / opC, gS / opC, bS / opC) : "#0F172A"
+      };
+    }
+
+    function applyEdgeFeather(canvas, featherRatio) {
+      const w = canvas.width, h = canvas.height;
+      const fPx = Math.max(6, Math.round(Math.min(w, h) * featherRatio));
+      const ctx = canvas.getContext("2d");
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+      for (let y = 0; isLt(y, h); y++) {
+        const dy = Math.min(y, h - 1 - y);
+        const yBand = isLt(dy, fPx);
+        for (let x = 0; isLt(x, w); x++) {
+          const dx = Math.min(x, w - 1 - x);
+          if (!yBand && !isLt(dx, fPx)) { x = w - 1 - fPx; continue; }
+          const dist = Math.min(dx, dy);
+          if (isLt(dist, fPx)) {
+            const t = dist / fPx;
+            d[(y * w + x) * 4 + 3] = Math.round(d[(y * w + x) * 4 + 3] * (t * t * (3 - 2 * t)));
+          }
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+
+    function drawBlurredBackdrop(ctx, master1024, size, bgHex) {
+      const rgb = hexToRgb(bgHex);
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, size, size);
+      const tiny = stepDownCanvas(master1024, 32);
+      const pad = Math.round(size * 0.14);
+      ctx.save();
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(tiny, -pad, -pad, size + pad * 2, size + pad * 2);
+      try {
+        ctx.filter = "blur(" + Math.round(size * 0.032) + "px)";
+        ctx.drawImage(master1024, -pad, -pad, size + pad * 2, size + pad * 2);
+        ctx.filter = "none";
+      } catch (_) {}
+      ctx.restore();
+      const grd = ctx.createRadialGradient(size / 2, size / 2, size * 0.25, size / 2, size / 2, size * 0.72);
+      grd.addColorStop(0, "rgba(" + rgb.r + "," + rgb.g + "," + rgb.b + ",0)");
+      grd.addColorStop(1, "rgba(" + Math.max(0, rgb.r - 12) + "," + Math.max(0, rgb.g - 12) + "," + Math.max(0, rgb.b - 12) + ",0.28)");
+      ctx.fillStyle = grd;
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    function buildStudioGradientFill(ctx, size, bgHex) {
+      const rgb = hexToRgb(bgHex);
+      const grd = ctx.createRadialGradient(size * 0.5, size * 0.38, size * 0.06, size * 0.5, size * 0.5, size * 0.75);
+      grd.addColorStop(0, rgbToHex(rgb.r + 22, rgb.g + 22, rgb.b + 22));
+      grd.addColorStop(1, rgbToHex(rgb.r - 10, rgb.g - 10, rgb.b - 10));
+      ctx.fillStyle = grd;
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    function buildIosMaster1024(master1024, hasTrans, bgHex, iosScalePct) {
+      const out = mkCanvas(1024, 1024);
+      const ctx = out.getContext("2d");
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      if (hasTrans) buildStudioGradientFill(ctx, 1024, bgHex);
+      else if (isLt(iosScalePct, 100)) drawBlurredBackdrop(ctx, master1024, 1024, bgHex);
+      else { ctx.fillStyle = bgHex; ctx.fillRect(0, 0, 1024, 1024); }
+      const drawSz = Math.round(1024 * (iosScalePct / 100));
+      const off = Math.round((1024 - drawSz) / 2);
+      const scaled = stepDownCanvas(master1024, drawSz);
+      if (!hasTrans && isLt(iosScalePct, 99)) applyEdgeFeather(scaled, 0.055);
+      ctx.drawImage(scaled, off, off, drawSz, drawSz);
+      return out;
+    }
+
+    function buildAndroidAdaptive864(master1024, hasTrans, bgHex, andrScalePct) {
+      const SZ = 864;
+      const out = mkCanvas(SZ, SZ);
+      const ctx = out.getContext("2d");
+      ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+      if (!hasTrans) drawBlurredBackdrop(ctx, master1024, SZ, bgHex);
+      const drawSz = Math.round(SZ * (andrScalePct / 100));
+      const off = Math.round((SZ - drawSz) / 2);
+      const fg = stepDownCanvas(master1024, drawSz);
+      if (!hasTrans && isLt(andrScalePct, 99)) applyEdgeFeather(fg, 0.06);
+      ctx.drawImage(fg, off, off, drawSz, drawSz);
+      return out;
+    }
+
+    function roundRectPath(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
+
+    function buildAndroidLegacyIcon(adaptive864, hasTrans, bgHex, targetPx, isRound) {
+      const vp = mkCanvas(576, 576);
+      const vctx = vp.getContext("2d");
+      if (hasTrans) buildStudioGradientFill(vctx, 576, bgHex);
+      vctx.drawImage(adaptive864, 144, 144, 576, 576, 0, 0, 576, 576);
+      const scaled = stepDownCanvas(vp, targetPx);
+      const out = mkCanvas(targetPx, targetPx);
+      const octx = out.getContext("2d");
+      octx.save();
+      if (isRound) {
+        octx.beginPath(); octx.arc(targetPx / 2, targetPx / 2, targetPx * (22 / 48), 0, Math.PI * 2); octx.closePath();
+      } else {
+        const m = targetPx * (2 / 48);
+        roundRectPath(octx, m, m, targetPx - m * 2, targetPx - m * 2, targetPx * (8.5 / 48));
+      }
+      octx.clip();
+      octx.drawImage(scaled, 0, 0, targetPx, targetPx);
+      octx.restore();
+      return out;
+    }
+
+    async function generateFullIconPack(state, opts) {
+      const andrMain = (opts && opts.andrMain) || "androidApp/src/main";
+      const hasIos = (opts && typeof opts.hasIos === "boolean") ? opts.hasIos : true;
+      const adaptive864 = buildAndroidAdaptive864(state.master1024, state.hasTrans, state.bgHex, state.andrScale);
+      const ios1024 = buildIosMaster1024(state.master1024, state.hasTrans, state.bgHex, state.iosScale);
+      const iosRgbB64 = await encodeCanvasRgb24Base64(ios1024);
+      const densities = [
+        { name: "mdpi", fg: 108, leg: 48 },
+        { name: "hdpi", fg: 162, leg: 72 },
+        { name: "xhdpi", fg: 216, leg: 96 },
+        { name: "xxhdpi", fg: 324, leg: 144 },
+        { name: "xxxhdpi", fg: 432, leg: 192 }
+      ];
+      const binFiles = {}, textFiles = {};
+      for (let i = 0; isLt(i, densities.length); i++) {
+        const d = densities[i];
+        binFiles[andrMain + "/res/mipmap-" + d.name + "/ic_launcher_foreground.png"] = encodeCanvasRgbaBase64(stepDownCanvas(adaptive864, d.fg));
+        binFiles[andrMain + "/res/mipmap-" + d.name + "/ic_launcher.png"] = encodeCanvasRgbaBase64(buildAndroidLegacyIcon(adaptive864, state.hasTrans, state.bgHex, d.leg, false));
+        binFiles[andrMain + "/res/mipmap-" + d.name + "/ic_launcher_round.png"] = encodeCanvasRgbaBase64(buildAndroidLegacyIcon(adaptive864, state.hasTrans, state.bgHex, d.leg, true));
+      }
+      binFiles[andrMain + "/ic_launcher-playstore.png"] = iosRgbB64;
+
+      const xmlHead = LT + '?xml version="1.0" encoding="utf-8"?' + GT;
+      const adaptiveXml = [
+        xmlHead,
+        LT + 'adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"' + GT,
+        '    ' + LT + 'background android:drawable="@color/ic_launcher_background"' + SL + GT,
+        '    ' + LT + 'foreground android:drawable="@mipmap/ic_launcher_foreground"' + SL + GT,
+        LT + SL + 'adaptive-icon' + GT + NL
+      ].join(NL);
+      textFiles[andrMain + "/res/mipmap-anydpi-v26/ic_launcher.xml"] = adaptiveXml;
+      textFiles[andrMain + "/res/mipmap-anydpi-v26/ic_launcher_round.xml"] = adaptiveXml;
+
+      textFiles[andrMain + "/res/drawable/ic_launcher.xml"] = [
+        xmlHead,
+        LT + 'layer-list xmlns:android="http://schemas.android.com/apk/res/android"' + GT,
+        '    ' + LT + 'item android:drawable="@color/ic_launcher_background"' + SL + GT,
+        '    ' + LT + 'item android:drawable="@mipmap/ic_launcher_foreground"' + SL + GT,
+        LT + SL + 'layer-list' + GT + NL
+      ].join(NL);
+
+      textFiles[andrMain + "/res/values/ic_launcher_background.xml"] = [
+        xmlHead,
+        LT + "resources" + GT,
+        '    ' + LT + 'color name="ic_launcher_background"' + GT + state.bgHex + LT + SL + "color" + GT,
+        LT + SL + "resources" + GT + NL
+      ].join(NL);
+
+      if (hasIos) {
+        binFiles["iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/app-icon-1024.png"] = iosRgbB64;
+        textFiles["iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/Contents.json"] = JSON.stringify({
+          images: [{ filename: "app-icon-1024.png", idiom: "universal", platform: "ios", size: "1024x1024" }],
+          info: { author: "xcode", version: 1 }
+        }, null, 2) + NL;
+      }
+      return { binFiles: binFiles, textFiles: textFiles };
+    }
+
+    function patchManifestIcons(manifestXml) {
+      let out = String(manifestXml || "");
+      if (!out) return out;
+      if (/android:icon\s*=\s*["'][^"']*["']/.test(out)) {
+        out = out.replace(/android:icon\s*=\s*["'][^"']*["']/g, 'android:icon="@mipmap/ic_launcher"');
+      }
+      if (/android:roundIcon\s*=\s*["'][^"']*["']/.test(out)) {
+        out = out.replace(/android:roundIcon\s*=\s*["'][^"']*["']/g, 'android:roundIcon="@mipmap/ic_launcher_round"');
+      } else {
+        out = out.replace(/(android:icon\s*=\s*["']@mipmap\/ic_launcher["'])/, '$1' + NL + '        android:roundIcon="@mipmap/ic_launcher_round"');
+      }
+      return out;
+    }
+
+    window.openStavitel3dIconStudio = function() {
+      const repo = getActiveRepoName();
+      if (!repo || isSysRepo(repo)) {
+        alert(!repo ? "Nejprve v Kroku 1 vyber projekt z roletky." : ("Systémový repozitář " + repo + " je chráněný. Vyber běžný projekt aplikace."));
+        return;
+      }
+      const old = document.getElementById("stavitel3dIconModal");
+      if (old) old.remove();
+
+      const state = { master1024: null, hasTrans: false, bgHex: "#0F172A", andrScale: 73, iosScale: 100, showGuides: true };
+      const overlay = document.createElement("div");
+      overlay.id = "stavitel3dIconModal";
+      overlay.style.cssText = "position:fixed;inset:0;background:rgba(9,13,22,0.84);z-index:999998;display:flex;align-items:center;justify-content:center;padding:12px;font-family:system-ui,-apple-system,sans-serif;overflow-y:auto;";
+
+      const card = document.createElement("div");
+      card.style.cssText = "background:#161e2e;color:#f8fafc;border:1px solid rgba(192,132,252,0.6);border-radius:16px;max-width:860px;width:100%;max-height:94vh;overflow-y:auto;padding:18px;box-shadow:0 24px 64px rgba(0,0,0,0.65);box-sizing:border-box;";
+      card.innerHTML = [
+        LT + 'div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;"' + GT,
+          LT + "div" + GT,
+            LT + 'div style="font-size:17px;font-weight:700;color:#e9d5ff;"' + GT + "🎨 Studio 3D ikony — " + repo + LT + SL + "div" + GT,
+            LT + 'div style="font-size:12.5px;color:#94a3b8;margin-top:2px;"' + GT + "Automaticky vygeneruje Android adaptivní ikony (mdpi–xxxhdpi), iOS 1024×1024 RGB bez průhlednosti i podklad pro Google Play." + LT + SL + "div" + GT,
+          LT + SL + "div" + GT,
+          LT + 'button type="button" id="btnClose3dStudio" style="background:#334155;color:#f8fafc;border:none;border-radius:8px;padding:6px 12px;cursor:pointer;font-size:15px;"' + GT + "✕" + LT + SL + "button" + GT,
+        LT + SL + "div" + GT,
+        LT + 'div id="icon3dDropZone" style="border:2px dashed rgba(192,132,252,0.55);border-radius:12px;padding:16px;text-align:center;background:rgba(15,23,42,0.65);cursor:pointer;margin-bottom:14px;"' + GT,
+          LT + 'input type="file" id="icon3dFileInput" accept="image/png,image/jpeg,image/webp" style="display:none;"' + SL + GT,
+          LT + 'div style="font-size:14px;font-weight:600;color:#f3e8ff;margin-bottom:6px;"' + GT + "🖼️ Klikni pro výběr 3D ikony, přetáhni ji sem nebo stiskni Ctrl+V" + LT + SL + "div" + GT,
+          LT + 'div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:8px;"' + GT,
+            LT + 'button type="button" id="btnPick3dFile" style="background:#7e22ce;color:#fff;border:none;border-radius:8px;padding:7px 14px;font-weight:600;cursor:pointer;font-size:12.5px;"' + GT + "📂 Vybrat obrázek z mobilu / PC" + LT + SL + "button" + GT,
+            LT + 'button type="button" id="btnPaste3dClip" style="background:#334155;color:#e2e8f0;border:1px solid #475569;border-radius:8px;padding:7px 14px;font-weight:600;cursor:pointer;font-size:12.5px;"' + GT + "📋 Vložit ze schránky" + LT + SL + "button" + GT,
+          LT + SL + "div" + GT,
+        LT + SL + "div" + GT,
+        LT + 'div id="icon3dWorkspace" style="display:none;"' + GT,
+          LT + 'div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;background:#0f172a;border:1px solid #334155;border-radius:12px;padding:14px;margin-bottom:12px;text-align:center;"' + GT,
+            LT + "div" + GT + LT + 'canvas id="prevSamsung" width="112" height="112" style="width:96px;height:96px;"' + GT + LT + SL + "canvas" + GT + LT + 'div style="font-size:11.5px;color:#cbd5e1;margin-top:4px;font-weight:600;"' + GT + "Samsung One UI" + LT + SL + "div" + GT + LT + SL + "div" + GT,
+            LT + "div" + GT + LT + 'canvas id="prevPixel" width="112" height="112" style="width:96px;height:96px;"' + GT + LT + SL + "canvas" + GT + LT + 'div style="font-size:11.5px;color:#cbd5e1;margin-top:4px;font-weight:600;"' + GT + "Android Kruh" + LT + SL + "div" + GT + LT + SL + "div" + GT,
+            LT + "div" + GT + LT + 'canvas id="prevIos" width="112" height="112" style="width:96px;height:96px;"' + GT + LT + SL + "canvas" + GT + LT + 'div style="font-size:11.5px;color:#cbd5e1;margin-top:4px;font-weight:600;"' + GT + "iPhone / App Store" + LT + SL + "div" + GT + LT + SL + "div" + GT,
+            LT + "div" + GT + LT + 'canvas id="prevPlay" width="112" height="112" style="width:96px;height:96px;"' + GT + LT + SL + "canvas" + GT + LT + 'div style="font-size:11.5px;color:#cbd5e1;margin-top:4px;font-weight:600;"' + GT + "Google Play (512)" + LT + SL + "div" + GT + LT + SL + "div" + GT,
+          LT + SL + "div" + GT,
+          LT + 'div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:12px;margin-bottom:12px;display:flex;flex-direction:column;gap:10px;"' + GT,
+            LT + 'div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"' + GT,
+              LT + 'label style="font-size:12.5px;color:#e2e8f0;font-weight:600;min-width:210px;"' + GT + "🤖 Android velikost v masce: " + LT + 'strong id="lblAndrScale" style="color:#c084fc;"' + GT + "73 %" + LT + SL + "strong" + GT + LT + SL + "label" + GT,
+              LT + 'input type="range" id="rngAndrScale" min="62" max="100" value="73" style="flex:1;min-width:150px;"' + SL + GT,
+              LT + 'button type="button" id="btnResetAndr73" style="background:#1e293b;color:#cbd5e1;border:1px solid #475569;border-radius:6px;padding:4px 9px;font-size:11.5px;cursor:pointer;"' + GT + "73 % (3D zóna)" + LT + SL + "button" + GT,
+            LT + SL + "div" + GT,
+            LT + 'div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;"' + GT,
+              LT + 'label style="font-size:12.5px;color:#e2e8f0;font-weight:600;min-width:210px;"' + GT + "🍎 iOS & Google Play výřez: " + LT + 'strong id="lblIosScale" style="color:#38bdf8;"' + GT + "100 %" + LT + SL + "strong" + GT + LT + SL + "label" + GT,
+              LT + 'input type="range" id="rngIosScale" min="84" max="112" value="100" style="flex:1;min-width:150px;"' + SL + GT,
+              LT + 'button type="button" id="btnResetIos100" style="background:#1e293b;color:#cbd5e1;border:1px solid #475569;border-radius:6px;padding:4px 9px;font-size:11.5px;cursor:pointer;"' + GT + "100 %" + LT + SL + "button" + GT,
+            LT + SL + "div" + GT,
+            LT + 'div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding-top:4px;border-top:1px solid #1e293b;"' + GT,
+              LT + 'label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#cbd5e1;cursor:pointer;"' + GT + "🎨 Barva pozadí: " + LT + 'input type="color" id="inpIconBgHex" value="#0F172A" style="width:34px;height:26px;border:none;background:transparent;cursor:pointer;"' + SL + GT + LT + 'code id="lblIconBgHex" style="color:#94a3b8;"' + GT + "#0F172A" + LT + SL + "code" + GT + LT + SL + "label" + GT,
+              LT + 'label style="display:flex;align-items:center;gap:6px;font-size:12.5px;color:#cbd5e1;cursor:pointer;"' + GT + LT + 'input type="checkbox" id="chkShowSafeGuide" checked' + SL + GT + " Vodítko bezpečné zóny" + LT + SL + "label" + GT,
+            LT + SL + "div" + GT,
+          LT + SL + "div" + GT,
+          LT + 'label style="display:flex;align-items:flex-start;gap:8px;background:rgba(59,130,246,0.12);border:1px solid rgba(96,165,250,0.35);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:12.5px;color:#dbeafe;cursor:pointer;line-height:1.4;"' + GT,
+            LT + 'input type="checkbox" id="chkIconTriggerCi" style="margin-top:2px;"' + SL + GT,
+            LT + "span" + GT + "⚡ Hned po nahrání spustit i GitHub Actions kompilaci (pokud necháš nezaškrtnuté, ikona se uloží za 3 s s [skip ci] bez nechtěné publikace a build si pak spustíš v Kroku 2)." + LT + SL + "span" + GT,
+          LT + SL + "label" + GT,
+          LT + 'div id="icon3dStatusBox" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:10px;font-size:13px;line-height:1.45;"' + GT + LT + SL + "div" + GT,
+          LT + 'div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;"' + GT,
+            LT + 'button type="button" id="btnDlPlay512" style="background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:10px;padding:10px 13px;font-weight:600;cursor:pointer;font-size:12.5px;"' + GT + "🖼️ Stáhnout 512×512 PNG" + LT + SL + "button" + GT,
+            LT + 'button type="button" id="btnDlIconsZip" style="background:#0f766e;color:#f0fdfa;border:none;border-radius:10px;padding:10px 14px;font-weight:600;cursor:pointer;font-size:12.5px;"' + GT + "📦 Stáhnout .ZIP (pro VS Code)" + LT + SL + "button" + GT,
+            LT + 'button type="button" id="btnPush3dIconsGh" style="background:linear-gradient(135deg,#9333ea,#d97706);color:#ffffff;border:none;border-radius:10px;padding:10px 18px;font-weight:700;cursor:pointer;font-size:13.5px;"' + GT + "☁️ Nahrát 3D ikonu na GitHub (" + repo + ")" + LT + SL + "button" + GT,
+          LT + SL + "div" + GT,
+        LT + SL + "div" + GT
+      ].join("");
+
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+
+      const setStatus = function(msg, kind) {
+        const sb = document.getElementById("icon3dStatusBox");
+        if (!sb) return;
+        sb.style.display = msg ? "block" : "none";
+        const isErr = kind === "err", isOk = kind === "ok";
+        sb.style.background = isErr ? "rgba(239,68,68,0.18)" : (isOk ? "rgba(22,163,74,0.2)" : "rgba(56,189,248,0.15)");
+        sb.style.border = "1px solid " + (isErr ? "#f87171" : (isOk ? "#4ade80" : "#38bdf8"));
+        sb.style.color = isErr ? "#fecaca" : (isOk ? "#dcfce7" : "#e0f2fe");
+        sb.textContent = msg;
+      };
+
+      const drawMaskedPreview = function(id, src, cStart, cLen, radRatio, isCirc, guide) {
+        const cv = document.getElementById(id);
+        if (!cv) return;
+        const ctx = cv.getContext("2d"), W = cv.width, pad = 6, box = W - 12;
+        ctx.clearRect(0, 0, W, W);
+        ctx.save();
+        if (isCirc) { ctx.beginPath(); ctx.arc(W / 2, W / 2, box / 2, 0, Math.PI * 2); ctx.closePath(); }
+        else roundRectPath(ctx, pad, pad, box, box, box * radRatio);
+        ctx.clip();
+        ctx.fillStyle = state.bgHex;
+        ctx.fillRect(pad, pad, box, box);
+        ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(src, cStart, cStart, cLen, cLen, pad, pad, box, box);
+        ctx.restore();
+        if (guide && state.showGuides) {
+          ctx.save();
+          ctx.strokeStyle = "rgba(250,204,21,0.75)";
+          ctx.lineWidth = 1.3;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath(); ctx.arc(W / 2, W / 2, (box * (66 / 72)) / 2, 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
+        }
+      };
+
+      const refreshPreviews = function() {
+        if (!state.master1024) return;
+        const ad864 = buildAndroidAdaptive864(state.master1024, state.hasTrans, state.bgHex, state.andrScale);
+        const ios1024 = buildIosMaster1024(state.master1024, state.hasTrans, state.bgHex, state.iosScale);
+        drawMaskedPreview("prevSamsung", ad864, 144, 576, 0.36, false, true);
+        drawMaskedPreview("prevPixel", ad864, 144, 576, 0.5, true, true);
+        drawMaskedPreview("prevIos", ios1024, 0, 1024, 0.225, false, false);
+        drawMaskedPreview("prevPlay", ios1024, 0, 1024, 0.20, false, false);
+      };
+
+      const loadBlobFile = function(blob) {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = function() {
+          URL.revokeObjectURL(url);
+          const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+          const side = Math.min(iw, ih);
+          if (!side) { setStatus("Obrázek se nepodařilo načíst.", "err"); return; }
+          const sq = mkCanvas(side, side);
+          const sctx = sq.getContext("2d");
+          sctx.imageSmoothingEnabled = true; sctx.imageSmoothingQuality = "high";
+          sctx.drawImage(img, Math.round((iw - side) / 2), Math.round((ih - side) / 2), side, side, 0, 0, side, side);
+          state.master1024 = stepDownCanvas(sq, 1024);
+          const edge = analyzeMasterEdges(state.master1024);
+          state.hasTrans = edge.hasTrans; state.bgHex = edge.bgHex;
+          document.getElementById("inpIconBgHex").value = state.bgHex;
+          document.getElementById("lblIconBgHex").textContent = state.bgHex;
+          document.getElementById("icon3dWorkspace").style.display = "block";
+          setStatus("✔ 3D ikona načtena (" + iw + "×" + ih + " px → pozadí " + state.bgHex + "). Zkontroluj 4 masky výše a klikni na Nahrát.", "ok");
+          refreshPreviews();
+        };
+        img.onerror = function() { URL.revokeObjectURL(url); setStatus("Nepodporovaný formát obrázku.", "err"); };
+        img.src = url;
+      };
+
+      const onPasteWin = function(ev) {
+        if (!document.getElementById("stavitel3dIconModal")) return;
+        const items = (ev.clipboardData && ev.clipboardData.items) || [];
+        for (let i = 0; isLt(i, items.length); i++) {
+          if (items[i].type && items[i].type.indexOf("image/") === 0) {
+            ev.preventDefault(); loadBlobFile(items[i].getAsFile()); return;
+          }
+        }
+      };
+      window.addEventListener("paste", onPasteWin);
+
+      const closeModal = function() { window.removeEventListener("paste", onPasteWin); overlay.remove(); };
+      document.getElementById("btnClose3dStudio").onclick = closeModal;
+      overlay.addEventListener("click", function(ev) { if (ev.target === overlay) closeModal(); });
+
+      const fInp = document.getElementById("icon3dFileInput");
+      document.getElementById("btnPick3dFile").onclick = function(e) { e.stopPropagation(); fInp.click(); };
+      const dz = document.getElementById("icon3dDropZone");
+      dz.onclick = function(e) { if (!e.target || e.target.id !== "btnPaste3dClip") fInp.click(); };
+      fInp.onchange = function() { if (fInp.files && fInp.files[0]) loadBlobFile(fInp.files[0]); };
+      dz.addEventListener("dragover", function(e) { e.preventDefault(); dz.style.borderColor = "#f59e0b"; });
+      dz.addEventListener("dragleave", function() { dz.style.borderColor = "rgba(192,132,252,0.55)"; });
+      dz.addEventListener("drop", function(e) {
+        e.preventDefault(); dz.style.borderColor = "rgba(192,132,252,0.55)";
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) loadBlobFile(e.dataTransfer.files[0]);
+      });
+
+      document.getElementById("btnPaste3dClip").onclick = async function(e) {
+        e.stopPropagation();
+        try {
+          if (!navigator.clipboard || !navigator.clipboard.read) {
+            setStatus("Stiskni přímo na klávesnici Ctrl+V nebo vyber uložený obrázek.", "info"); return;
+          }
+          const cItems = await navigator.clipboard.read();
+          for (let i = 0; isLt(i, cItems.length); i++) {
+            for (let j = 0; isLt(j, cItems[i].types.length); j++) {
+              const tp = cItems[i].types[j];
+              if (tp.indexOf("image/") === 0) { loadBlobFile(await cItems[i].getType(tp)); return; }
+            }
+          }
+          setStatus("Ve schránce není obrázek. Klikni pravým na 3D ikonu v chatu → Kopírovat obrázek.", "err");
+        } catch (_) {
+          setStatus("Prohlížeč nepovolil přímé čtení — stiskni na klávesnici Ctrl+V nebo vyber soubor z disku.", "info");
+        }
+      };
+
+      const rngA = document.getElementById("rngAndrScale"), rngI = document.getElementById("rngIosScale");
+      rngA.oninput = function() { state.andrScale = parseInt(rngA.value, 10) || 73; document.getElementById("lblAndrScale").textContent = state.andrScale + " %"; refreshPreviews(); };
+      document.getElementById("btnResetAndr73").onclick = function() { state.andrScale = 73; rngA.value = "73"; document.getElementById("lblAndrScale").textContent = "73 %"; refreshPreviews(); };
+      rngI.oninput = function() { state.iosScale = parseInt(rngI.value, 10) || 100; document.getElementById("lblIosScale").textContent = state.iosScale + " %"; refreshPreviews(); };
+      document.getElementById("btnResetIos100").onclick = function() { state.iosScale = 100; rngI.value = "100"; document.getElementById("lblIosScale").textContent = "100 %"; refreshPreviews(); };
+      const inpBg = document.getElementById("inpIconBgHex");
+      inpBg.oninput = function() { state.bgHex = String(inpBg.value || "#0F172A").toUpperCase(); document.getElementById("lblIconBgHex").textContent = state.bgHex; refreshPreviews(); };
+      const chkGuide = document.getElementById("chkShowSafeGuide");
+      chkGuide.onchange = function() { state.showGuides = Boolean(chkGuide.checked); refreshPreviews(); };
+
+      document.getElementById("btnDlPlay512").onclick = async function() {
+        if (!state.master1024) return;
+        const c512 = stepDownCanvas(buildIosMaster1024(state.master1024, state.hasTrans, state.bgHex, state.iosScale), 512);
+        const b64 = await encodeCanvasRgb24Base64(c512);
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([base64ToUint8(b64)], { type: "image/png" }));
+        a.download = repo + "-icon-512.png"; a.click();
+        setTimeout(function() { URL.revokeObjectURL(a.href); }, 1500);
+      };
+
+      document.getElementById("btnDlIconsZip").onclick = async function() {
+        if (!state.master1024) return;
+        if (typeof JSZip !== "function") { setStatus("Knihovna JSZip není načtena.", "err"); return; }
+        setStatus("⏳ Připravuji .ZIP sadu 3D ikon...", "info");
+        try {
+          const pack = await generateFullIconPack(state, { andrMain: "androidApp/src/main", hasIos: true });
+          const zip = new JSZip();
+          Object.keys(pack.binFiles).forEach(function(k) { zip.file(k, base64ToUint8(pack.binFiles[k])); });
+          Object.keys(pack.textFiles).forEach(function(k) { zip.file(k, pack.textFiles[k]); });
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
+          a.download = repo + "-3d-ikony.zip"; a.click();
+          setTimeout(function() { URL.revokeObjectURL(a.href); }, 2000);
+          setStatus("✅ Staženo jako " + repo + "-3d-ikony.zip.", "ok");
+        } catch (e) { setStatus("❌ Chyba ZIPu: " + e.message, "err"); }
+      };
+
+      document.getElementById("btnPush3dIconsGh").onclick = async function() {
+        if (!state.master1024) return;
+        const tok = getGhTokenValue();
+        if (!tok) { setStatus("❌ Chybí GitHub token v Kroku 1.", "err"); return; }
+        const btnPush = document.getElementById("btnPush3dIconsGh");
+        const runCi = Boolean(document.getElementById("chkIconTriggerCi").checked);
+        btnPush.disabled = true; btnPush.style.opacity = "0.65";
+        setStatus("☁️ Načítám strukturu repozitáře " + repo + " na GitHubu...", "info");
+        try {
+          const owner = await resolveGhOwner(tok);
+          const gh = async function(path, opts) {
+            const o = Object.assign({}, opts || {});
+            o.headers = Object.assign({ "Accept": "application/vnd.github+json", "Authorization": "Bearer " + tok, "X-GitHub-Api-Version": "2022-11-28" }, o.headers || {});
+            o.cache = "no-store";
+            const r = await nativeFetchFn("https://api.github.com" + path, o);
+            if (!r.ok) {
+              const tx = await r.text().catch(function() { return ""; });
+              throw new Error("HTTP " + r.status + ": " + tx.slice(0, 180));
+            }
+            return await r.json();
+          };
+
+          const repoInfo = await gh("/repos/" + owner + "/" + repo);
+          const branch = repoInfo.default_branch || "main";
+          const refData = await gh("/repos/" + owner + "/" + repo + "/git/ref/heads/" + branch);
+          const latestCommitSha = refData.object.sha;
+          const commitObj = await gh("/repos/" + owner + "/" + repo + "/git/commits/" + latestCommitSha);
+          const baseTreeSha = commitObj.tree.sha;
+          const treeObj = await gh("/repos/" + owner + "/" + repo + "/git/trees/" + baseTreeSha + "?recursive=1");
+          const blobs = (treeObj.tree || []).filter(function(x) { return x.type === "blob"; });
+          const pathMap = {};
+          for (let i = 0; isLt(i, blobs.length); i++) pathMap[blobs[i].path] = blobs[i].sha;
+
+          let andrMain = "androidApp/src/main";
+          if (pathMap["androidApp/src/main/AndroidManifest.xml"] || pathMap["androidApp/build.gradle.kts"]) andrMain = "androidApp/src/main";
+          else if (pathMap["composeApp/src/androidMain/AndroidManifest.xml"]) andrMain = "composeApp/src/androidMain";
+          else if (pathMap["app/src/main/AndroidManifest.xml"]) andrMain = "app/src/main";
+          const hasIos = blobs.length === 0 ? true : blobs.some(function(x) { return x.path.indexOf("iosApp/") === 0; });
+
+          setStatus("🎨 Generuji 17 PNG ikon (Android mdpi–xxxhdpi + 24bit RGB pro iOS a Google Play)...", "info");
+          const pack = await generateFullIconPack(state, { andrMain: andrMain, hasIos: hasIos });
+
+          const manifestPath = andrMain + "/AndroidManifest.xml";
+          if (pathMap[manifestPath]) {
+            const mBlob = await gh("/repos/" + owner + "/" + repo + "/git/blobs/" + pathMap[manifestPath]);
+            const mTxt = decodeBase64Utf8(mBlob.content || "");
+            const patchedM = patchManifestIcons(mTxt);
+            if (patchedM !== mTxt) pack.textFiles[manifestPath] = patchedM;
+          }
+
+          const valPrefix = andrMain + "/res/values/";
+          const bgXmlPath = valPrefix + "ic_launcher_background.xml";
+          const colorTagRe = new RegExp("(" + LT + "color\\s+name=[\"']ic_launcher_background[\"'][^" + GT + "]*" + GT + ")([^" + LT + "]*)(" + LT + "\\/color" + GT + ")");
+          let updatedInOtherValuesFile = false;
+          for (let i = 0; isLt(i, blobs.length); i++) {
+            const bp = blobs[i].path;
+            if (bp.indexOf(valPrefix) === 0 && bp !== bgXmlPath && /\.xml$/i.test(bp)) {
+              const vBlob = await gh("/repos/" + owner + "/" + repo + "/git/blobs/" + blobs[i].sha);
+              const vTxt = decodeBase64Utf8(vBlob.content || "");
+              if (colorTagRe.test(vTxt)) {
+                pack.textFiles[bp] = vTxt.replace(colorTagRe, "$1" + state.bgHex + "$3");
+                updatedInOtherValuesFile = true;
+              }
+            }
+          }
+          if (updatedInOtherValuesFile) delete pack.textFiles[bgXmlPath];
+
+          const treeEntries = [];
+          const binKeys = Object.keys(pack.binFiles);
+          setStatus("📤 Odesílám " + binKeys.length + " 3D ikon do " + owner + "/" + repo + "...", "info");
+          for (let i = 0; isLt(i, binKeys.length); i += 5) {
+            const batch = binKeys.slice(i, i + 5);
+            const created = await Promise.all(batch.map(async function(p) {
+              const bRes = await gh("/repos/" + owner + "/" + repo + "/git/blobs", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ content: pack.binFiles[p], encoding: "base64" })
+              });
+              return { path: p, mode: "100644", type: "blob", sha: bRes.sha };
+            }));
+            for (let k = 0; isLt(k, created.length); k++) treeEntries.push(created[k]);
+          }
+
+          const txtKeys = Object.keys(pack.textFiles);
+          for (let j = 0; isLt(j, txtKeys.length); j++) {
+            treeEntries.push({ path: txtKeys[j], mode: "100644", type: "blob", content: pack.textFiles[txtKeys[j]] });
+          }
+
+          const obsoleteExact = [
+            andrMain + "/res/drawable/ic_launcher_foreground.xml",
+            andrMain + "/res/drawable/ic_launcher_background.xml",
+            andrMain + "/res/drawable-v24/ic_launcher_foreground.xml"
+          ];
+          if (updatedInOtherValuesFile) obsoleteExact.push(bgXmlPath);
+          const writtenSet = {};
+          for (let z = 0; isLt(z, treeEntries.length); z++) writtenSet[treeEntries[z].path] = true;
+          const mipConflictRe = new RegExp("^" + andrMain.replace(/\//g, "\\/") + "\\/res\\/mipmap-(mdpi|hdpi|xhdpi|xxhdpi|xxxhdpi)\\/ic_launcher(_round|_foreground)?\\.(webp|xml|jpg|jpeg)$", "i");
+          for (let m = 0; isLt(m, blobs.length); m++) {
+            const candP = blobs[m].path;
+            if (!writtenSet[candP] && (obsoleteExact.indexOf(candP) !== -1 || mipConflictRe.test(candP))) {
+              treeEntries.push({ path: candP, mode: "100644", type: "blob", sha: null });
+            }
+          }
+
+          const verEl = document.getElementById("appVersion");
+          const appVer = (verEl && verEl.value) ? verEl.value.trim() : "1.0";
+          const commitMsg = runCi
+            ? ("[v" + appVer + "] 🎨 Nová 3D ikona aplikace (Android + iOS)")
+            : "🎨 Nová 3D ikona aplikace (Android + iOS) [skip ci]";
+
+          const newTree = await gh("/repos/" + owner + "/" + repo + "/git/trees", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ base_tree: baseTreeSha, tree: treeEntries })
+          });
+          const newCommit = await gh("/repos/" + owner + "/" + repo + "/git/commits", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message: commitMsg, tree: newTree.sha, parents: [latestCommitSha] })
+          });
+          await gh("/repos/" + owner + "/" + repo + "/git/refs/heads/" + branch, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sha: newCommit.sha, force: false })
+          });
+
+          logUi("🎨 3D ikona uložena do " + owner + "/" + repo + " (" + andrMain + " + iOS, commit " + newCommit.sha.slice(0, 7) + ")" + (runCi ? " — kompilace spuštěna!" : " [skip ci]."), "ok");
+          setStatus("✅ Hotovo! 3D ikona byla nahrána do " + owner + "/" + repo + " (commit " + newCommit.sha.slice(0, 7) + ", " + andrMain + (hasIos ? " + iOS AppIcon" : "") + ")." + (runCi ? " Kompilace na GitHubu běží!" : " Nyní můžeš v Kroku 2 spustit kompilaci / Grafika & Video nebo přepnout na další projekt."), "ok");
+        } catch (err) {
+          logUi("❌ Chyba nahrávání 3D ikony: " + err.message, "err");
+          setStatus("❌ Chyba nahrávání na GitHub: " + err.message, "err");
+        } finally {
+          btnPush.disabled = false; btnPush.style.opacity = "1";
+        }
+      };
+    };
+
+    function update3dIconBtnLabel() {
+      const btn = document.getElementById("btnOpen3dIconStudio");
+      if (!btn) return;
+      const repo = getActiveRepoName();
+      btn.textContent = (repo && !isSysRepo(repo))
+        ? ("🎨 Nahrát 3D ikonu projektu (" + repo + ")")
+        : "🎨 Nahrát 3D ikonu projektu";
+    }
+
+    function mount3dIconStudioButton() {
+      let st = document.getElementById("icon3dStudioStyle");
+      if (!st) {
+        st = document.createElement("style");
+        st.id = "icon3dStudioStyle";
+        document.head.appendChild(st);
+      }
+      st.textContent = "html body div.tools-buttons " + GT + " #btnOpen3dIconStudio { flex: 1 1 100% !important; grid-column: 1 / -1 !important; width: 100% !important; min-height: 44px !important; box-sizing: border-box !important; }";
+
+      const gemBtn = document.getElementById("btnCopyGeminiContextLeft");
+      const chkBtn = document.getElementById("btnCheckStoresStatus");
+      const boxes = document.querySelectorAll(".tools-buttons");
+      const container = (gemBtn && gemBtn.parentElement) || (chkBtn && chkBtn.parentElement) || boxes[1] || boxes[0];
+      if (!container) return;
+
+      let btn = document.getElementById("btnOpen3dIconStudio");
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.id = "btnOpen3dIconStudio";
+        btn.type = "button";
+        btn.className = "btn-secondary";
+        if (gemBtn && gemBtn.nextSibling) container.insertBefore(btn, gemBtn.nextSibling);
+        else container.appendChild(btn);
+      }
+      btn.style.cssText = "flex:1 1 100%;grid-column:1 / -1;width:100%;margin-top:2px;background:linear-gradient(135deg,rgba(168,85,247,0.22),rgba(245,158,11,0.18));border:1px solid rgba(192,132,252,0.65);color:#faf5ff;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;";
+      btn.title = "Otevře Studio 3D ikony: vygeneruje a nahraje Android adaptivní ikony, iOS 1024×1024 RGB ikonu i podklad pro Google Play";
+      btn.onclick = function() { window.openStavitel3dIconStudio(); };
+      update3dIconBtnLabel();
+    }
+
+    mount3dIconStudioButton();
+    const sel = document.getElementById("projectSelect");
+    if (sel) {
+      sel.addEventListener("change", update3dIconBtnLabel);
+      try { new MutationObserver(update3dIconBtnLabel).observe(sel, { childList: true, subtree: true, attributes: true }); } catch (_) {}
+    }
+    const rInp = document.getElementById("repoName");
+    if (rInp) rInp.addEventListener("input", update3dIconBtnLabel);
+    setTimeout(mount3dIconStudioButton, 600);
+  })();</script>
 </body></html>
